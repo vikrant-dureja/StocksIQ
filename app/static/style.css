@@ -165,19 +165,30 @@ main {
 }
 
 .screen-tab-link {
-  display: inline-block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--panel);
   border: 1px solid var(--border);
   color: var(--text);
   padding: 0.5rem 0.9rem;
   border-radius: var(--radius);
   text-decoration: none;
+  text-align: center;
+  white-space: normal;
+  height: auto;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
 .screen-tab-link:hover {
   border-color: var(--gold);
   color: var(--gold);
+}
+
+#community-list .screen-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
 }
 
 .hint, .summary {
@@ -355,6 +366,29 @@ a.stock-link:hover { text-decoration: underline; color: var(--gold-soft); }
   background: var(--panel);
   border: 1px solid var(--bad);
   border-radius: var(--radius);
+}
+
+.modal-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+}
+
+.modal-overlay.visible { display: flex; }
+
+.modal-box {
+  background: var(--panel);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius);
+  padding: 1.5rem 2rem;
+  color: var(--text);
+  font-size: 1rem;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .loading {

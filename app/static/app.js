@@ -178,6 +178,14 @@ async function initSuperHeroes() {
   wireVerifyButton("sh-verify-btn", () => shCurrentData, () => `stocksiq-${shActiveKey || "screen"}`);
 }
 
+function showLoadingModal() {
+  $("#loading-modal").classList.add("visible");
+}
+
+function hideLoadingModal() {
+  $("#loading-modal").classList.remove("visible");
+}
+
 async function loadSuperHeroes(key) {
   shActiveKey = key;
   shCurrentData = null;
@@ -187,7 +195,8 @@ async function loadSuperHeroes(key) {
   const verifyBtn = $("#sh-verify-btn");
   verifyBtn.disabled = true;
   summaryEl.textContent = "";
-  resultsEl.innerHTML = '<p class="loading">Loading…</p>';
+  resultsEl.innerHTML = "";
+  showLoadingModal();
   try {
     const data = await api(`/api/super-heroes/${key}`);
     shCurrentData = data;
@@ -197,6 +206,8 @@ async function loadSuperHeroes(key) {
   } catch (e) {
     resultsEl.innerHTML = "";
     resultsEl.appendChild(el("p", { class: "error", text: e.message }));
+  } finally {
+    hideLoadingModal();
   }
 }
 
