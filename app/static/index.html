@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StocksIQ</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>StocksIQ</h1>
+    <p class="subtitle">Screener.in powered stock discovery &amp; quantitative pre-screen</p>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="fantastic-four">Vikrant's Fantastic Four</button>
+    <button class="tab-btn" data-tab="community">Community Screens</button>
+    <button class="tab-btn" data-tab="lookup">Stock Lookup</button>
+  </nav>
+
+  <main>
+    <section id="tab-fantastic-four" class="tab-panel active">
+      <div class="screen-tabs" id="ff-tabs"></div>
+      <div id="ff-summary" class="summary"></div>
+      <div id="ff-results" class="results"></div>
+    </section>
+
+    <section id="tab-community" class="tab-panel">
+      <p class="hint">Screener.in's pre-made community screens.</p>
+      <div id="community-list" class="results"></div>
+    </section>
+
+    <section id="tab-lookup" class="tab-panel">
+      <form id="lookup-form">
+        <input id="lookup-input" type="text" placeholder="Enter symbol e.g. TCS, INFY, GOLDIAM" required />
+        <button type="submit">Scan</button>
+      </form>
+      <div id="lookup-results"></div>
+    </section>
+  </main>
+
+  <footer>
+    Quantitative pre-screen only. Hard-filter pass/fail against live Screener.in data &mdash;
+    not a substitute for the full IND SCAN qualitative deep-dive.
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,197 @@
+"""Thin async client for Screener.in - login, custom queries, and per-company lookups.
+
+Ported from the screener-mcp project's server.py, stripped of MCP tool
+decorators so it can be called directly from FastAPI request handlers.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any
+
+import httpx
+from bs4 import BeautifulSoup
+
+SCREENER_API_BASE = "https://www.screener.in"
+
+HEADERS = {
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+    "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+}
+
+# Module-level session state, populated by login_with_credentials().
+cookies: dict[str, str] = {"theme": "auto"}
+
+
+async def login_with_credentials(username: str, password: str) -> None:
+    """Log into Screener.in and populate the module-level cookie jar."""
+    async with httpx.AsyncClient() as client:
+        login_page = await client.get(f"{SCREENER_API_BASE}/login/", headers=HEADERS)
+        csrftoken = login_page.cookies.get("csrftoken")
+        if not csrftoken:
+            raise RuntimeError("Could not load Screener.in login page (no csrftoken cookie)")
+
+        response = await client.post(
+            f"{SCREENER_API_BASE}/login/",
+            headers={**HEADERS, "referer": f"{SCREENER_API_BASE}/login/"},
+            cookies={"csrftoken": csrftoken},
+            data={
+                "csrfmiddlewaretoken": csrftoken,
+                "username": username,
+                "password": password,
+                "next": "",
+            },
+        )
+        # A successful login redirects (302) to /dash/; a failed login
+        # re-renders the login page (200). The sessionid cookie is the
+        # real success signal either way.
+        sessionid = response.cookies.get("sessionid") or client.cookies.get("sessionid")
+        if not sessionid:
+            raise RuntimeError("Screener.in login failed - check SCREENER_USERNAME/SCREENER_PASSWORD")
+
+        cookies["csrftoken"] = response.cookies.get("csrftoken", csrftoken)
+        cookies["sessionid"] = sessionid
+        logging.info("Logged into Screener.in as %s", username)
+
+
+def is_logged_in() -> bool:
+    return bool(cookies.get("sessionid"))
+
+
+async def _get(endpoint: str, params: dict[str, Any] | None = None) -> httpx.Response:
+    async with httpx.AsyncClient() as client:
+        response = await client.get(
+            f"{SCREENER_API_BASE}/{endpoint}", headers=HEADERS, cookies=cookies, params=params
+        )
+        # Don't raise on unfollowed redirects (e.g. an expired/missing
+        # session sends screen/raw/ to /register/ with a 302) - let callers
+        # parse whatever page actually came back instead of hard-failing.
+        if response.status_code >= 400:
+            response.raise_for_status()
+        return response
+
+
+async def get_warehouse_and_company_id(symbol: str) -> tuple[str, str]:
+    api = f"{SCREENER_API_BASE}/api/company/search/?q={symbol}"
+    async with httpx.AsyncClient() as client:
+        search = await client.get(api)
+        results = json.loads(search.content)
+        if not results:
+            raise ValueError(f"No company found for symbol: {symbol}")
+        company_url = results[0]["url"]
+        html = await client.get(SCREENER_API_BASE + company_url)
+        warehouse_id = re.findall(r"formaction=./user/company/export/(.*?)/.", html.text)
+        company_id = re.findall(r"formaction=./api/company/(.*?)/add/.", html.text)
+        if not warehouse_id or not company_id:
+            raise ValueError(f"Could not resolve company id for symbol: {symbol}")
+        return warehouse_id[0], company_id[0]
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _parse_screen_table(html: str) -> dict[str, Any]:
+    soup = BeautifulSoup(html, "html.parser")
+    table = soup.find("table", class_="data-table")
+    if not table:
+        return {"summary": "No matching stocks found", "stocks": []}
+
+    # Screener's screen-results table has no <thead> - the header row is
+    # just the first <tr> inside <tbody>, using <th> instead of <td>.
+    header_row = table.find("thead")
+    header_cells = header_row.find_all("th") if header_row else table.find("tr").find_all("th")
+    headers: list[str] = []
+    seen: dict[str, int] = {}
+    for th in header_cells:
+        text = _clean(th.get_text())
+        seen[text] = seen.get(text, 0) + 1
+        headers.append(text if seen[text] == 1 else f"{text}_{seen[text]}")
+
+    body = table.find("tbody") or table
+    stocks = []
+    for tr in body.find_all("tr"):
+        cells = tr.find_all("td")
+        if not cells or len(cells) != len(headers):
+            continue
+        row: dict[str, Any] = {}
+        for header, cell in zip(headers, cells):
+            a_tag = cell.find("a")
+            if a_tag and a_tag.get("href", "").startswith("/company/"):
+                row[header] = a_tag.get_text(strip=True)
+                href = a_tag["href"]
+                row["_url"] = SCREENER_API_BASE + href
+                parts = [p for p in href.strip("/").split("/") if p]
+                if len(parts) > 1 and parts[0] == "company":
+                    row["_symbol"] = parts[1]
+            else:
+                row[header] = _clean(cell.get_text())
+        stocks.append(row)
+
+    summary_tag = soup.find(attrs={"data-page-info": True})
+    summary = _clean(summary_tag.get_text()) if summary_tag else f"Found {len(stocks)} matches"
+    return {"summary": summary, "stocks": stocks}
+
+
+async def screen_stocks(query: str, sort: str = "", order: str = "desc", page: int | None = None) -> dict[str, Any]:
+    params = {"query": query, "sort": sort, "order": order}
+    if page:
+        params["page"] = str(page)
+    response = await _get("screen/raw/", params=params)
+    return _parse_screen_table(response.text)
+
+
+async def screen_stocks_all_pages(query: str, sort: str = "", order: str = "desc", max_pages: int = 5) -> dict[str, Any]:
+    """Page through a screen query until results stop growing or max_pages is hit."""
+    all_stocks: list[dict[str, Any]] = []
+    seen_symbols: set[str] = set()
+    summary = ""
+    for page in range(1, max_pages + 1):
+        result = await screen_stocks(query, sort=sort, order=order, page=page)
+        summary = result["summary"]
+        new_rows = [s for s in result["stocks"] if s.get("_symbol") not in seen_symbols]
+        if not new_rows:
+            break
+        for row in new_rows:
+            seen_symbols.add(row.get("_symbol"))
+        all_stocks.extend(new_rows)
+    return {"summary": summary, "stocks": all_stocks}
+
+
+async def get_screens_page(page: int | None = None) -> list[dict[str, str]]:
+    endpoint = f"screens/?page={page}" if page else "screens/"
+    response = await _get(endpoint)
+    soup = BeautifulSoup(response.text, "html.parser")
+    header_content = soup.find("div", class_="flex-row flex-space-between")
+    if not header_content:
+        return []
+    body_content = header_content.find_next("ul").find_all("li")
+    return [
+        {"text": li.get_text(strip=True), "href": SCREENER_API_BASE + li.a["href"]}
+        for li in body_content
+        if li.a
+    ]
+
+
+async def get_quick_ratios(symbol: str) -> dict[str, Any]:
+    """Company-page 'top ratios' widget: Market Cap, P/E, ROCE, ROE, etc."""
+    warehouse_id, company_id = await get_warehouse_and_company_id(symbol)
+    response = await _get(f"company/{symbol}/consolidated/")
+    soup = BeautifulSoup(response.text, "html.parser")
+    ratios: dict[str, str] = {}
+    ul = soup.find("ul", id="top-ratios")
+    if ul:
+        for li in ul.find_all("li"):
+            name_el = li.find("span", class_="name")
+            value_el = li.find("span", class_="number")
+            if name_el and value_el:
+                ratios[_clean(name_el.get_text())] = _clean(value_el.get_text())
+    name_el = soup.find("h1")
+    return {
+        "symbol": symbol,
+        "company_id": company_id,
+        "name": _clean(name_el.get_text()) if name_el else symbol,
+        "ratios": ratios,
+    }

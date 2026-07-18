@@ -1,0 +1,172 @@
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") node.textContent = v;
+    else if (k === "html") node.innerHTML = v;
+    else node.setAttribute(k, v);
+  }
+  for (const child of children) node.appendChild(child);
+  return node;
+}
+
+async function api(path) {
+  const res = await fetch(path);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Request failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+// --- Tab switching -----------------------------------------------------
+
+$$(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $$(".tab-btn").forEach((b) => b.classList.remove("active"));
+    $$(".tab-panel").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    $(`#tab-${btn.dataset.tab}`).classList.add("active");
+  });
+});
+
+// --- Stocks table rendering ---------------------------------------------
+
+function renderStocksTable(container, stocks) {
+  container.innerHTML = "";
+  if (!stocks.length) {
+    container.appendChild(el("p", { class: "hint", text: "No matches." }));
+    return;
+  }
+  const columns = Object.keys(stocks[0]).filter((c) => !c.startsWith("_"));
+  const table = el("table");
+  const thead = el("thead");
+  const headRow = el("tr");
+  for (const col of columns) headRow.appendChild(el("th", { text: col }));
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = el("tbody");
+  for (const stock of stocks) {
+    const row = el("tr");
+    for (const col of columns) {
+      const cell = el("td");
+      if (col === "Name" && stock._url) {
+        const link = el("a", { class: "stock-link", href: stock._url, target: "_blank", text: stock[col] });
+        cell.appendChild(link);
+      } else {
+        cell.textContent = stock[col];
+      }
+      row.appendChild(cell);
+    }
+    tbody.appendChild(row);
+  }
+  table.appendChild(tbody);
+  container.appendChild(table);
+}
+
+// --- Fantastic Four ------------------------------------------------------
+
+let ffActiveKey = null;
+
+async function initFantasticFour() {
+  const tabsEl = $("#ff-tabs");
+  const list = await api("/api/fantastic-four");
+  const keys = Object.keys(list);
+  for (const key of keys) {
+    const btn = el("button", { text: list[key].label, "data-key": key });
+    btn.addEventListener("click", () => loadFantasticFour(key));
+    tabsEl.appendChild(btn);
+  }
+  if (keys.length) loadFantasticFour(keys[0]);
+}
+
+async function loadFantasticFour(key) {
+  ffActiveKey = key;
+  $$("#ff-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.key === key));
+  const summaryEl = $("#ff-summary");
+  const resultsEl = $("#ff-results");
+  summaryEl.textContent = "";
+  resultsEl.innerHTML = '<p class="loading">Loading…</p>';
+  try {
+    const data = await api(`/api/fantastic-four/${key}`);
+    summaryEl.textContent = `${data.description} — ${data.summary}`;
+    renderStocksTable(resultsEl, data.stocks);
+  } catch (e) {
+    resultsEl.innerHTML = "";
+    resultsEl.appendChild(el("p", { class: "error", text: e.message }));
+  }
+}
+
+// --- Community screens -----------------------------------------------------
+
+async function initCommunityScreens() {
+  const listEl = $("#community-list");
+  listEl.innerHTML = '<p class="loading">Loading…</p>';
+  try {
+    const data = await api("/api/community-screens");
+    listEl.innerHTML = "";
+    const ul = el("ul");
+    for (const screen of data.screens) {
+      const li = el("li");
+      li.appendChild(el("a", { class: "stock-link", href: screen.href, target: "_blank", text: screen.text }));
+      ul.appendChild(li);
+    }
+    listEl.appendChild(ul);
+  } catch (e) {
+    listEl.innerHTML = "";
+    listEl.appendChild(el("p", { class: "error", text: e.message }));
+  }
+}
+
+// --- Stock lookup ------------------------------------------------------
+
+$("#lookup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const symbol = $("#lookup-input").value.trim();
+  if (!symbol) return;
+  const resultsEl = $("#lookup-results");
+  resultsEl.innerHTML = '<p class="loading">Scanning…</p>';
+  try {
+    const data = await api(`/api/stock/${encodeURIComponent(symbol)}`);
+    renderLookupResult(resultsEl, data);
+  } catch (e2) {
+    resultsEl.innerHTML = "";
+    resultsEl.appendChild(el("p", { class: "error", text: e2.message }));
+  }
+});
+
+function renderLookupResult(container, data) {
+  container.innerHTML = "";
+  container.appendChild(el("h2", { text: `${data.name} (${data.symbol})` }));
+
+  const ratioGrid = el("div", { class: "ratio-grid" });
+  for (const [label, value] of Object.entries(data.ratios)) {
+    ratioGrid.appendChild(
+      el("div", { class: "ratio-card" }, [
+        el("div", { class: "label", text: label }),
+        el("div", { class: "value", text: value }),
+      ])
+    );
+  }
+  container.appendChild(ratioGrid);
+
+  container.appendChild(el("h3", { text: "Vikrant's Fantastic Four — hard-filter pre-screen" }));
+  const verdictGrid = el("div", { class: "verdict-grid" });
+  for (const [, v] of Object.entries(data.fantastic_four_verdicts)) {
+    verdictGrid.appendChild(
+      el("div", { class: `verdict-card ${v.passes_hard_filters ? "pass" : "fail"}` }, [
+        el("div", { text: v.label }),
+        el("div", { class: "status", text: v.passes_hard_filters ? "PASSES hard filters" : "does not pass" }),
+      ])
+    );
+  }
+  container.appendChild(verdictGrid);
+
+  container.appendChild(el("p", { class: "hint", text: data.note }));
+}
+
+initFantasticFour();
+initCommunityScreens();

@@ -1,0 +1,46 @@
+"""Vikrant's Fantastic Four - the four standing Screener.in queries."""
+
+FANTASTIC_FOUR = {
+    "mb_scan": {
+        "label": "MB Scan (Multibagger)",
+        "description": "Small companies that can 3-5x in 5-7 years. Rejects big/expensive.",
+        "query": (
+            "Return on capital employed > 20 AND Free cash flow > 0 AND Free cash flow last year > 0 "
+            "AND Free cash flow 2 years back > 0 AND Debt to equity < 0.5 AND Promoter holding > 40 "
+            "AND Change in promoter holding > -2 AND Pledged percentage < 5 AND PEG ratio < 1 "
+            "AND Current ratio > 1 AND Debtor days < 60 AND Sales growth 5years > 10 "
+            "AND Sales growth 3years > 10 AND Profit growth 5years > 10 AND Operating profit margin > 15 "
+            "AND OPM last year > 15 AND Profit growth > 0 AND Quarterly profit var > -30 "
+            "AND Net profit last year > 20 AND Market capitalization > 500 AND Price to Earning > 5"
+        ),
+    },
+    "quality_scan": {
+        "label": "Quality Scan",
+        "description": "Any size, right price. Accepts large compounders MB Scan rejects.",
+        "query": (
+            "Return on capital employed > 18 AND Return on equity > 15 AND Debt to equity < 0.75 "
+            "AND Pledged percentage < 10 AND Sales growth 5years > 8 AND Profit growth 5years > 8 "
+            "AND OPM > 12 AND Interest Coverage Ratio > 4 AND Promoter holding > 25 AND Price to Earning < 45"
+        ),
+    },
+    "punts": {
+        "label": "Punts (Turnaround)",
+        "description": "High-risk earnings-inflection bets. Small money you can lose entirely.",
+        "query": (
+            "Sales growth > 40 AND Profit growth > 50 AND Sales growth 3Years > 15 "
+            "AND Change in promoter holding > 0 AND OPM > 10 AND Debt to equity < 1 "
+            "AND Pledged percentage < 20 AND Market Capitalization > 200 AND Market Capitalization < 4000 "
+            "AND Current price < 500"
+        ),
+    },
+    "deep_value": {
+        "label": "Deep Value",
+        "description": "Quality business the market currently hates - down 25%+, not a falling knife.",
+        "query": (
+            "Return on capital employed > 16 AND Debt to equity < 0.6 AND Promoter holding > 45 "
+            "AND Pledged percentage < 5 AND Sales growth 5years > 10 AND Price to Earning < 18 "
+            "AND Price to book value < 3 AND Profit growth 5years > 10 AND Down from 52w high > 25 "
+            "AND Market Capitalization > 500"
+        ),
+    },
+}
