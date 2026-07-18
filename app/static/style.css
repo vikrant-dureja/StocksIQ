@@ -205,7 +205,7 @@ tr:hover td { background: var(--panel-raised); }
 
 .rag-cell {
   font-weight: 600;
-  cursor: help;
+  cursor: pointer;
 }
 
 .rag-green { color: var(--good); }
@@ -216,6 +216,25 @@ tr:hover td { background: var(--panel-raised); }
   font-size: 0.85em;
   opacity: 0.85;
 }
+
+.rag-popover {
+  position: absolute;
+  display: none;
+  max-width: 360px;
+  background: var(--panel-raised);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.8rem;
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text);
+  white-space: normal;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  z-index: 1000;
+}
+
+.rag-popover.visible { display: block; }
 
 a.stock-link { color: var(--gold); text-decoration: none; }
 a.stock-link:hover { text-decoration: underline; color: var(--gold-soft); }

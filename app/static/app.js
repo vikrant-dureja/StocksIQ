@@ -54,6 +54,38 @@ $$(".tab-btn").forEach((btn) => {
   });
 });
 
+// --- RAG reasons popover (click, not hover-only - a native title
+// tooltip isn't discoverable, doesn't work on touch, and its "help"
+// cursor reads as a stray question mark rather than "click for detail") --
+
+let ragPopoverEl = null;
+
+function getRagPopover() {
+  if (!ragPopoverEl) {
+    ragPopoverEl = el("div", { class: "rag-popover" });
+    document.body.appendChild(ragPopoverEl);
+  }
+  return ragPopoverEl;
+}
+
+function toggleRagPopover(cell, text) {
+  const popover = getRagPopover();
+  const alreadyOpenForThisCell = popover.classList.contains("visible") && popover._forCell === cell;
+  popover.classList.remove("visible");
+  popover._forCell = null;
+  if (alreadyOpenForThisCell) return;
+  popover.textContent = text;
+  const rect = cell.getBoundingClientRect();
+  popover.style.left = `${window.scrollX + rect.left}px`;
+  popover.style.top = `${window.scrollY + rect.bottom + 6}px`;
+  popover._forCell = cell;
+  popover.classList.add("visible");
+}
+
+document.addEventListener("click", () => {
+  if (ragPopoverEl) ragPopoverEl.classList.remove("visible");
+});
+
 // --- Stocks table rendering ---------------------------------------------
 
 function renderStocksTable(container, stocks) {
@@ -86,9 +118,14 @@ function renderStocksTable(container, stocks) {
           // Visible inline, not hover-only - a Green must never look fully
           // verified when Q1/Q2/Q3/Q6/Q8 (moat, margin trend, etc) haven't
           // actually been checked.
-          cell.appendChild(el("span", { class: "rag-review-badge", title: "Needs qualitative review", text: " (review)" }));
+          cell.appendChild(el("span", { class: "rag-review-badge", text: " (review)" }));
         }
-        if (stock._rag_reasons) cell.title = stock._rag_reasons;
+        if (stock._rag_reasons) {
+          cell.addEventListener("click", (e) => {
+            e.stopPropagation();
+            toggleRagPopover(cell, stock._rag_reasons);
+          });
+        }
       } else {
         cell.textContent = stock[col];
       }
@@ -218,7 +255,15 @@ wireVerifyButton("lookup-verify-btn", () => lookupCurrentData, () => `stocksiq-l
 
 function renderLookupResult(container, data) {
   container.innerHTML = "";
-  container.appendChild(el("h2", { text: `${data.name} (${data.symbol})` }));
+  const heading = el("h2", {});
+  if (data.url) {
+    heading.appendChild(
+      el("a", { class: "stock-link", href: data.url, target: "_blank", text: `${data.name} (${data.symbol})` })
+    );
+  } else {
+    heading.textContent = `${data.name} (${data.symbol})`;
+  }
+  container.appendChild(heading);
 
   const ratioGrid = el("div", { class: "ratio-grid" });
   for (const [label, value] of Object.entries(data.ratios)) {

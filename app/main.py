@@ -221,18 +221,22 @@ async def custom_screen(query: str, sort: str = "", order: str = "desc", page: O
 async def stock_lookup(symbol: str):
     """Quick ratios for a stock, plus a quantitative pre-screen against
     each of Vikrant's Super Heroes (membership in that screen's live
-    result set - not a re-implementation of the filter math)."""
+    result set - not a re-implementation of the filter math). `symbol`
+    can be a full company name ("Infosys") or an NSE/BSE code ("INFY") -
+    both resolve via Screener.in's own search, same as its site search."""
     await _ensure_login()
-    symbol = symbol.strip().upper()
+    symbol = symbol.strip()
 
     try:
         quick_ratios = await sc.get_quick_ratios(symbol)
     except Exception as e:
         raise HTTPException(404, f"Could not find stock '{symbol}': {e}")
 
+    resolved_symbol = quick_ratios["symbol"]
+
     async def check(key: str):
         result = await _get_screen_results(key)
-        passed = any(s.get("_symbol") == symbol for s in result["stocks"])
+        passed = any(s.get("_symbol") == resolved_symbol for s in result["stocks"])
         return key, passed
 
     checks = await asyncio.gather(*(check(key) for key in SUPER_HEROES))

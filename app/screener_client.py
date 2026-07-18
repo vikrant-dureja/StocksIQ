@@ -129,20 +129,29 @@ async def _get(endpoint: str, params: dict[str, Any] | None = None, _retries: in
     return response
 
 
-async def get_warehouse_and_company_id(symbol: str) -> tuple[str, str]:
+async def get_warehouse_and_company_id(symbol: str) -> tuple[str, str, str]:
+    """Resolve `symbol` - a full company name ("Infosys") or an NSE/BSE
+    code ("INFY") work identically, same as typing into Screener.in's own
+    search box - to (warehouse_id, company_id, resolved_symbol). Callers
+    must use the resolved symbol for any further page fetch, not the raw
+    input: Screener's URLs are keyed by its canonical code, not by name."""
     api = f"{SCREENER_API_BASE}/api/company/search/?q={symbol}"
     async with httpx.AsyncClient() as client:
         search = await client.get(api)
         results = json.loads(search.content)
         if not results:
-            raise ValueError(f"No company found for symbol: {symbol}")
+            raise ValueError(f"No company found for: {symbol}")
         company_url = results[0]["url"]
+        parts = [p for p in company_url.strip("/").split("/") if p]
+        if len(parts) < 2 or parts[0] != "company":
+            raise ValueError(f"Could not resolve a company page for: {symbol}")
+        resolved_symbol = parts[1]
         html = await client.get(SCREENER_API_BASE + company_url)
         warehouse_id = re.findall(r"formaction=./user/company/export/(.*?)/.", html.text)
         company_id = re.findall(r"formaction=./api/company/(.*?)/add/.", html.text)
         if not warehouse_id or not company_id:
-            raise ValueError(f"Could not resolve company id for symbol: {symbol}")
-        return warehouse_id[0], company_id[0]
+            raise ValueError(f"Could not resolve company id for: {symbol}")
+        return warehouse_id[0], company_id[0], resolved_symbol
 
 
 def _clean(text: str) -> str:
@@ -397,9 +406,11 @@ async def _get_full_ratios_uncached(symbol: str) -> dict[str, str]:
 
 
 async def get_quick_ratios(symbol: str) -> dict[str, Any]:
-    """Company-page 'top ratios' widget: Market Cap, P/E, ROCE, ROE, etc."""
-    warehouse_id, company_id = await get_warehouse_and_company_id(symbol)
-    response = await _get(f"company/{symbol}/consolidated/")
+    """Company-page 'top ratios' widget: Market Cap, P/E, ROCE, ROE, etc.
+    `symbol` can be a full company name or an NSE/BSE code - resolved via
+    Screener.in's own search, same as its site search box accepts both."""
+    warehouse_id, company_id, resolved_symbol = await get_warehouse_and_company_id(symbol)
+    response = await _get(f"company/{resolved_symbol}/consolidated/")
     soup = BeautifulSoup(response.text, "html.parser")
     ratios: dict[str, str] = {}
     ul = soup.find("ul", id="top-ratios")
@@ -411,8 +422,9 @@ async def get_quick_ratios(symbol: str) -> dict[str, Any]:
                 ratios[_clean(name_el.get_text())] = _clean(value_el.get_text())
     name_el = soup.find("h1")
     return {
-        "symbol": symbol,
+        "symbol": resolved_symbol,
         "company_id": company_id,
-        "name": _clean(name_el.get_text()) if name_el else symbol,
+        "name": _clean(name_el.get_text()) if name_el else resolved_symbol,
         "ratios": ratios,
+        "url": f"{SCREENER_API_BASE}/company/{resolved_symbol}/consolidated/",
     }
