@@ -5,9 +5,11 @@ decorators so it can be called directly from FastAPI request handlers.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -23,6 +25,28 @@ HEADERS = {
 
 # Module-level session state, populated by login_with_credentials().
 cookies: dict[str, str] = {"theme": "auto"}
+
+# Every outbound request - screen queries AND per-company page fetches -
+# goes through _get(), so throttling it here is a single choke point for
+# the whole app. Without this, a screen refresh (up to 5 pages) plus its
+# per-stock company-page enrichment (one request per result row) fired
+# dozens of concurrent requests at once, which got Screener.in to 429 and
+# then briefly hard-block the connection entirely (a confirmed real
+# incident, not theoretical). Keep this conservative - it's a personal
+# scraping tool, not something that needs to be fast.
+_REQUEST_SEMAPHORE = asyncio.Semaphore(2)
+_MIN_REQUEST_INTERVAL_SECONDS = 0.6
+_last_request_at = 0.0
+_throttle_lock = asyncio.Lock()
+
+
+async def _throttle() -> None:
+    global _last_request_at
+    async with _throttle_lock:
+        wait = _last_request_at + _MIN_REQUEST_INTERVAL_SECONDS - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_request_at = time.monotonic()
 
 
 def _extract_login_error(html: str) -> str:
@@ -78,17 +102,26 @@ def is_logged_in() -> bool:
     return bool(cookies.get("sessionid"))
 
 
-async def _get(endpoint: str, params: dict[str, Any] | None = None) -> httpx.Response:
-    async with httpx.AsyncClient() as client:
-        response = await client.get(
-            f"{SCREENER_API_BASE}/{endpoint}", headers=HEADERS, cookies=cookies, params=params
-        )
-        # Don't raise on unfollowed redirects (e.g. an expired/missing
-        # session sends screen/raw/ to /register/ with a 302) - let callers
-        # parse whatever page actually came back instead of hard-failing.
-        if response.status_code >= 400:
-            response.raise_for_status()
-        return response
+async def _get(endpoint: str, params: dict[str, Any] | None = None, _retries: int = 2) -> httpx.Response:
+    async with _REQUEST_SEMAPHORE:
+        await _throttle()
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                f"{SCREENER_API_BASE}/{endpoint}", headers=HEADERS, cookies=cookies, params=params
+            )
+
+    if response.status_code == 429 and _retries > 0:
+        backoff = 2.0 * (3 - _retries)  # 2s, then 4s
+        logging.warning("Screener.in rate-limited %s - backing off %.0fs (%d retries left)", endpoint, backoff, _retries)
+        await asyncio.sleep(backoff)
+        return await _get(endpoint, params=params, _retries=_retries - 1)
+
+    # Don't raise on unfollowed redirects (e.g. an expired/missing
+    # session sends screen/raw/ to /register/ with a 302) - let callers
+    # parse whatever page actually came back instead of hard-failing.
+    if response.status_code >= 400:
+        response.raise_for_status()
+    return response
 
 
 async def get_warehouse_and_company_id(symbol: str) -> tuple[str, str]:

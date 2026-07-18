@@ -29,14 +29,29 @@ app = FastAPI(title="StocksIQ")
 _CACHE: dict[str, tuple[float, dict]] = {}
 _CACHE_TTL_SECONDS = 60 * 60  # 1 hour
 
+# If two requests for the same key land before either has a cached result
+# (e.g. the browser loads a screen tab directly while Strong Picks is also
+# pulling every screen), share the one in-flight fetch instead of firing a
+# duplicate full pull - this was doubling (or worse) the request volume
+# against Screener.in and contributed to a real 429/connection-block
+# incident.
+_INFLIGHT: dict[str, asyncio.Task] = {}
+
 
 async def _cached(key: str, fetch):
     now = time.time()
     cached = _CACHE.get(key)
     if cached and now - cached[0] < _CACHE_TTL_SECONDS:
         return cached[1]
-    value = await fetch()
-    _CACHE[key] = (now, value)
+    if key in _INFLIGHT:
+        return await _INFLIGHT[key]
+    task = asyncio.ensure_future(fetch())
+    _INFLIGHT[key] = task
+    try:
+        value = await task
+    finally:
+        _INFLIGHT.pop(key, None)
+    _CACHE[key] = (time.time(), value)
     return value
 
 
@@ -71,9 +86,9 @@ async def fantastic_four_list():
 
 # Caps concurrent company-page fetches (for Debt/Equity, Promoter holding,
 # 5yr growth etc - fields a screen's raw table never returns, see
-# screener_client.get_full_ratios) so a large result set doesn't hammer
-# Screener.in with dozens of simultaneous requests.
-_RATIOS_SEMAPHORE = asyncio.Semaphore(5)
+# screener_client.get_full_ratios). screener_client._get() already
+# throttles every request globally, so this is a secondary, smaller cap.
+_RATIOS_SEMAPHORE = asyncio.Semaphore(3)
 
 
 async def _fetch_extra_ratios(symbol: str | None) -> dict:
@@ -153,16 +168,22 @@ async def fantastic_four_results(key: str, refresh: bool = False):
     if key != STRONG_PICKS_KEY and key not in FANTASTIC_FOUR:
         raise HTTPException(404, f"Unknown screen: {key}")
     await _ensure_login()
-    if key == STRONG_PICKS_KEY:
-        result = await _strong_picks_results(refresh=refresh)
-        return {
-            "label": "Strong Picks",
-            "description": "Stocks currently Green across one or more of the Fantastic Four screens.",
-            **result,
-        }
-    screen = FANTASTIC_FOUR[key]
-    result = await _get_screen_results(key, refresh=refresh)
-    return {"label": screen["label"], "description": screen["description"], **result}
+    try:
+        if key == STRONG_PICKS_KEY:
+            result = await _strong_picks_results(refresh=refresh)
+            return {
+                "label": "Strong Picks",
+                "description": "Stocks currently Green across one or more of the Fantastic Four screens.",
+                **result,
+            }
+        screen = FANTASTIC_FOUR[key]
+        result = await _get_screen_results(key, refresh=refresh)
+        return {"label": screen["label"], "description": screen["description"], **result}
+    except Exception as e:
+        logging.warning("Fetching %s failed", key, exc_info=True)
+        raise HTTPException(
+            502, f"Screener.in didn't respond (rate-limited or temporarily unreachable) - try again shortly: {e}"
+        )
 
 
 @app.get("/api/community-screens")
