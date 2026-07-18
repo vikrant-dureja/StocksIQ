@@ -71,8 +71,9 @@ def _attach_rag(key: str, stock: dict) -> dict:
     """Deep-dive one row against its lens's framework rules (see rag_engine.py)
     and surface the verdict as the row's first column, RAG-style."""
     verdict = rag_engine.evaluate(key, stock)
-    row = {"RAG": verdict["label"], **stock}
-    row["_rag_reasons"] = " | ".join(verdict["reasons"])
+    row = {"RAG": verdict["dot"], **stock}
+    row["_rag_status"] = verdict["status"]
+    row["_rag_reasons"] = f"{verdict['label']} - " + " | ".join(verdict["reasons"])
     return row
 
 
@@ -92,11 +93,45 @@ async def _get_screen_results(key: str, refresh: bool = False) -> dict:
     return await _cached(f"ff:{key}", fetch)
 
 
+STRONG_PICKS_KEY = "strong_picks"
+
+
+async def _strong_picks_results(refresh: bool = False) -> dict:
+    """Stocks that are Green in one or more Fantastic Four screens, each
+    tagged with which screen(s) it came from. Not its own screener query -
+    just an aggregation over the other four's already-deep-dived results."""
+    all_results = await asyncio.gather(
+        *(_get_screen_results(key, refresh=refresh) for key in FANTASTIC_FOUR)
+    )
+    picks: dict[str, dict] = {}
+    for key, result in zip(FANTASTIC_FOUR, all_results):
+        label = FANTASTIC_FOUR[key]["label"]
+        for stock in result["stocks"]:
+            if stock.get("_rag_status") != "green":
+                continue
+            symbol = stock.get("_symbol") or stock.get("Name")
+            if symbol in picks:
+                picks[symbol]["Source"] += f", {label}"
+            else:
+                row = dict(stock)
+                row["Source"] = label
+                picks[symbol] = row
+    stocks = list(picks.values())
+    return {"summary": f"{len(stocks)} stock(s) Green across the Fantastic Four", "stocks": stocks}
+
+
 @app.get("/api/fantastic-four/{key}")
 async def fantastic_four_results(key: str, refresh: bool = False):
-    if key not in FANTASTIC_FOUR:
+    if key != STRONG_PICKS_KEY and key not in FANTASTIC_FOUR:
         raise HTTPException(404, f"Unknown screen: {key}")
     await _ensure_login()
+    if key == STRONG_PICKS_KEY:
+        result = await _strong_picks_results(refresh=refresh)
+        return {
+            "label": "Strong Picks",
+            "description": "Stocks currently Green across one or more of the Fantastic Four screens.",
+            **result,
+        }
     screen = FANTASTIC_FOUR[key]
     result = await _get_screen_results(key, refresh=refresh)
     return {"label": screen["label"], "description": screen["description"], **result}

@@ -75,6 +75,12 @@ _LABELS = {
     "red": "\U0001F534 Red",
 }
 
+_DOTS = {
+    "green": "\U0001F7E2",
+    "amber": "\U0001F7E1",
+    "red": "\U0001F534",
+}
+
 
 def _finalize(
     checks: list[tuple[str, str]],
@@ -102,7 +108,7 @@ def _finalize(
         status = "amber"
         reasons = ["Inherently speculative lens (MB PUNT) - capped at Amber even on a clean pass"]
 
-    return {"status": status, "label": _LABELS[status], "reasons": reasons}
+    return {"status": status, "label": _LABELS[status], "dot": _DOTS[status], "reasons": reasons}
 
 
 def _mb_scan(row: dict) -> dict:
@@ -248,8 +254,8 @@ def evaluate(key: str, row: dict) -> dict:
     """
     lens = _LENSES.get(key)
     if lens is None:
-        return {"status": "amber", "label": _LABELS["amber"], "reasons": ["No deep-dive rules defined for this lens"]}
+        return {"status": "amber", "label": _LABELS["amber"], "dot": _DOTS["amber"], "reasons": ["No deep-dive rules defined for this lens"]}
     try:
         return lens(row)
     except Exception as e:  # scraped columns are never guaranteed - never break the table over it
-        return {"status": "amber", "label": _LABELS["amber"], "reasons": [f"Deep-dive check errored: {e}"]}
+        return {"status": "amber", "label": _LABELS["amber"], "dot": _DOTS["amber"], "reasons": [f"Deep-dive check errored: {e}"]}

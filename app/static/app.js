@@ -58,9 +58,7 @@ function renderStocksTable(container, stocks) {
         cell.appendChild(link);
       } else if (col === "RAG") {
         cell.classList.add("rag-cell");
-        if (stock[col].includes("Green")) cell.classList.add("rag-green");
-        else if (stock[col].includes("Amber")) cell.classList.add("rag-amber");
-        else if (stock[col].includes("Red")) cell.classList.add("rag-red");
+        if (stock._rag_status) cell.classList.add(`rag-${stock._rag_status}`);
         cell.textContent = stock[col];
         if (stock._rag_reasons) cell.title = stock._rag_reasons;
       } else {
@@ -87,6 +85,9 @@ async function initFantasticFour() {
     btn.addEventListener("click", () => loadFantasticFour(key));
     tabsEl.appendChild(btn);
   }
+  const strongBtn = el("button", { text: "⭐ Strong Picks", "data-key": "strong_picks" });
+  strongBtn.addEventListener("click", () => loadFantasticFour("strong_picks"));
+  tabsEl.appendChild(strongBtn);
   if (keys.length) loadFantasticFour(keys[0]);
 }
 
