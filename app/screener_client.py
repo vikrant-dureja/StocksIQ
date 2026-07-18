@@ -25,6 +25,20 @@ HEADERS = {
 cookies: dict[str, str] = {"theme": "auto"}
 
 
+def _extract_login_error(html: str) -> str:
+    """Pull the actual reason out of a re-rendered login page - Django form
+    errors, a captcha challenge, etc - instead of guessing blind."""
+    soup = BeautifulSoup(html, "html.parser")
+    errors = [_clean(li.get_text()) for li in soup.find_all("li", class_="errorlist") or soup.select(".errorlist li")]
+    if not errors:
+        error_div = soup.find(class_=re.compile("error", re.I))
+        if error_div:
+            errors = [_clean(error_div.get_text())]
+    if soup.find(attrs={"class": re.compile("captcha|recaptcha", re.I)}) or "captcha" in html.lower():
+        errors.append("page appears to require a captcha - credential-based scripted login may no longer work")
+    return "; ".join(e for e in errors if e)
+
+
 async def login_with_credentials(username: str, password: str) -> None:
     """Log into Screener.in and populate the module-level cookie jar."""
     async with httpx.AsyncClient() as client:
@@ -49,7 +63,11 @@ async def login_with_credentials(username: str, password: str) -> None:
         # real success signal either way.
         sessionid = response.cookies.get("sessionid") or client.cookies.get("sessionid")
         if not sessionid:
-            raise RuntimeError("Screener.in login failed - check SCREENER_USERNAME/SCREENER_PASSWORD")
+            error_text = _extract_login_error(response.text)
+            raise RuntimeError(
+                f"Screener.in login failed (HTTP {response.status_code}) - "
+                f"{error_text or 'check SCREENER_USERNAME/SCREENER_PASSWORD'}"
+            )
 
         cookies["csrftoken"] = response.cookies.get("csrftoken", csrftoken)
         cookies["sessionid"] = sessionid
