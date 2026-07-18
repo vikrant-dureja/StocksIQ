@@ -44,13 +44,32 @@ function wireVerifyButton(buttonId, getData, getFilenamePrefix) {
 }
 
 // --- Tab switching -----------------------------------------------------
+//
+// Nothing fetches on page load - the landing page shows only the three
+// top-level pills. Each panel's own data is lazy-inited on its first
+// click only (see shInitialized/communityInitialized below), and within
+// Super Heroes, clicking the group pill just reveals the lens pills -
+// an actual screen only loads once a specific lens (MB Scan and its
+// peers) or Strong Picks is clicked.
+
+let shInitialized = false;
+let communityInitialized = false;
 
 $$(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     $$(".tab-btn").forEach((b) => b.classList.remove("active"));
     $$(".tab-panel").forEach((p) => p.classList.remove("active"));
+    $("#landing-hint").style.display = "none";
     btn.classList.add("active");
     $(`#tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "super-heroes" && !shInitialized) {
+      shInitialized = true;
+      initSuperHeroes();
+    }
+    if (btn.dataset.tab === "community" && !communityInitialized) {
+      communityInitialized = true;
+      initCommunityScreens();
+    }
   });
 });
 
@@ -144,6 +163,8 @@ let shCurrentData = null;
 
 async function initSuperHeroes() {
   const tabsEl = $("#sh-tabs");
+  const resultsEl = $("#sh-results");
+  resultsEl.innerHTML = '<p class="hint">Pick a screen above to load its results.</p>';
   const list = await api("/api/super-heroes");
   const keys = Object.keys(list);
   for (const key of keys) {
@@ -155,31 +176,6 @@ async function initSuperHeroes() {
   strongBtn.addEventListener("click", () => loadSuperHeroes("strong_picks"));
   tabsEl.appendChild(strongBtn);
   wireVerifyButton("sh-verify-btn", () => shCurrentData, () => `stocksiq-${shActiveKey || "screen"}`);
-  if (keys.length) {
-    await loadSuperHeroes(keys[0]);
-    prefetchRemaining(keys.slice(1));
-  }
-}
-
-// Warms the server-side cache for the other lenses one at a time (never
-// all at once - that reproduces Strong Picks' cold-click worst case,
-// where every lens competes for the same request throttle simultaneously)
-// while the user is still reading the first tab, so switching tabs later
-// usually hits an already-warm cache instead of a fresh multi-second scrape.
-async function prefetchRemaining(keys) {
-  for (const key of keys) {
-    try {
-      await api(`/api/super-heroes/${key}`);
-    } catch {
-      // Silent - this is a background warm-up, not a user-visible action;
-      // a real click on that tab will surface any actual error normally.
-    }
-    // Breathing room between lenses so this loop doesn't keep the shared
-    // request throttle saturated back-to-back - a manual tab click landing
-    // mid-prefetch is more likely to slot into a gap instead of queueing
-    // behind a solid backlog and risking a 429.
-    await new Promise((r) => setTimeout(r, 2000));
-  }
 }
 
 async function loadSuperHeroes(key) {
@@ -295,6 +291,3 @@ function renderLookupResult(container, data) {
 
   container.appendChild(el("p", { class: "hint", text: data.note }));
 }
-
-initSuperHeroes();
-initCommunityScreens();
