@@ -5,12 +5,12 @@ FANTASTIC_FOUR = {
         "label": "MB Scan (Multibagger)",
         "description": "Small companies that can 3-5x in 5-7 years. Rejects big/expensive.",
         "query": (
-            "Return on capital employed > 20 AND Free cash flow > 0 AND Free cash flow last year > 0 "
-            "AND Free cash flow 2 years back > 0 AND Debt to equity < 0.5 AND Promoter holding > 40 "
+            "Return on capital employed > 20 AND Free cash flow last year > 0 "
+            "AND Free cash flow preceding year > 0 AND Debt to equity < 0.5 AND Promoter holding > 40 "
             "AND Change in promoter holding > -2 AND Pledged percentage < 5 AND PEG ratio < 1 "
             "AND Current ratio > 1 AND Debtor days < 60 AND Sales growth 5years > 10 "
-            "AND Sales growth 3years > 10 AND Profit growth 5years > 10 AND Operating profit margin > 15 "
-            "AND OPM last year > 15 AND Profit growth > 0 AND Quarterly profit var > -30 "
+            "AND Sales growth 3years > 10 AND Profit growth 5years > 10 AND OPM > 15 "
+            "AND OPM last year > 15 AND Profit growth > 0 AND YOY Quarterly profit growth > -30 "
             "AND Net profit last year > 20 AND Market capitalization > 500 AND Price to Earning > 5"
         ),
     },
