@@ -6,6 +6,15 @@ A small FastAPI + vanilla-JS site over Screener.in for:
 - **Strong Picks** — a fifth tab aggregating every stock that came out Green in one or more of the other four screens, tagged with which screen(s) it's coming from.
 - **Community Screens** — Screener.in's own pre-made screens, listed by name/link.
 - **Stock Lookup** — enter any symbol, see its quick ratios and whether it currently passes each Fantastic Four screen's hard filters.
+- **Verify** — every panel has a Verify button that saves its currently loaded data as a
+  timestamped `.json` file to your local Downloads folder (no server round-trip - it's a
+  client-side export of exactly what's on screen), for manual audit or record-keeping.
+
+## Design
+
+Maroon/gold-on-ivory palette inspired by Air India's 2023 brand refresh (deep maroon header,
+warm gold accents, ivory/cream background in light mode). Based on the publicly documented
+rebrand palette, not a pixel-for-pixel copy of airindia.com.
 
 ## RAG status (deep-dive)
 

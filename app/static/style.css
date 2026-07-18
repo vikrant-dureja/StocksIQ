@@ -1,23 +1,39 @@
+/* Palette inspired by Air India's 2023 brand refresh - deep maroon +
+   warm gold on ivory, premium/minimal. (airindia.com itself couldn't be
+   fetched from this environment - based on the publicly documented
+   rebrand palette, not a pixel scrape.) */
 :root {
-  --bg: #0f1115;
-  --panel: #171a21;
-  --border: #2a2e38;
-  --text: #e7e9ee;
-  --muted: #9aa1ad;
-  --accent: #4f8cff;
-  --good: #3ecf8e;
-  --bad: #ef5a5a;
-  --warn: #e8a33d;
+  --bg: #14090b;
+  --panel: #1f0e11;
+  --panel-raised: #2a1418;
+  --border: #4a262b;
+  --text: #f3e9dc;
+  --muted: #b99a8a;
+  --maroon: #7c1f2e;
+  --maroon-light: #a53347;
+  --gold: #c9a24b;
+  --gold-soft: #e4c98a;
+  --accent: var(--gold);
+  --good: #4caf7d;
+  --bad: #d9534f;
+  --warn: var(--gold);
   --radius: 10px;
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f5f6f8;
+    --bg: #faf5ec;
     --panel: #ffffff;
-    --border: #e2e4ea;
-    --text: #1c1f26;
-    --muted: #667085;
+    --panel-raised: #fdf9f1;
+    --border: #e8dcc8;
+    --text: #2b1a1a;
+    --muted: #8a7466;
+    --maroon: #7c1f2e;
+    --maroon-light: #9c2c3d;
+    --gold: #ad8a3c;
+    --gold-soft: #c9a24b;
   }
 }
 
@@ -25,24 +41,34 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-body);
   background: var(--bg);
   color: var(--text);
 }
 
 header {
-  padding: 2rem 1.5rem 1rem;
+  padding: 2.5rem 1.5rem 1.5rem;
   text-align: center;
+  background: linear-gradient(180deg, var(--maroon) 0%, var(--maroon) 60%, transparent 100%);
+  border-bottom: 3px solid var(--gold);
 }
 
 header h1 {
   margin: 0;
-  font-size: 1.8rem;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 2.1rem;
+  letter-spacing: 0.03em;
+  color: var(--gold-soft);
 }
 
 .subtitle {
-  color: var(--muted);
-  margin: 0.25rem 0 0;
+  color: #e9d9c6;
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  opacity: 0.85;
 }
 
 .tabs {
@@ -50,23 +76,29 @@ header h1 {
   justify-content: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  padding: 0 1rem;
+  padding: 1.25rem 1rem 0;
 }
 
 .tab-btn {
   background: none;
   border: 1px solid var(--border);
   color: var(--text);
-  padding: 0.5rem 1rem;
+  padding: 0.55rem 1.2rem;
   border-radius: 999px;
   cursor: pointer;
   font-size: 0.9rem;
+  letter-spacing: 0.01em;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.tab-btn:hover {
+  border-color: var(--gold);
 }
 
 .tab-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: white;
+  background: var(--maroon);
+  border-color: var(--gold);
+  color: var(--gold-soft);
 }
 
 main {
@@ -77,6 +109,38 @@ main {
 
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
+
+.panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.verify-btn {
+  background: var(--panel-raised);
+  border: 1px solid var(--gold);
+  color: var(--gold);
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.verify-btn:hover {
+  background: var(--gold);
+  color: var(--panel);
+}
+
+.verify-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 
 .screen-tabs {
   display: flex;
@@ -95,8 +159,9 @@ main {
 }
 
 .screen-tabs button.active {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--panel-raised);
 }
 
 .hint, .summary {
@@ -123,14 +188,18 @@ th, td {
 }
 
 th {
-  color: var(--muted);
+  color: var(--gold-soft);
   font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
   position: sticky;
   top: 0;
-  background: var(--panel);
+  background: var(--maroon);
 }
 
 tr:last-child td { border-bottom: none; }
+tr:hover td { background: var(--panel-raised); }
 
 .results { overflow-x: auto; }
 
@@ -148,8 +217,8 @@ tr:last-child td { border-bottom: none; }
   opacity: 0.85;
 }
 
-a.stock-link { color: var(--accent); text-decoration: none; }
-a.stock-link:hover { text-decoration: underline; }
+a.stock-link { color: var(--gold); text-decoration: none; }
+a.stock-link:hover { text-decoration: underline; color: var(--gold-soft); }
 
 #lookup-form {
   display: flex;
@@ -167,15 +236,24 @@ a.stock-link:hover { text-decoration: underline; }
   font-size: 1rem;
 }
 
+#lookup-input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
 #lookup-form button {
-  padding: 0.6rem 1.2rem;
+  padding: 0.6rem 1.4rem;
   border-radius: var(--radius);
   border: none;
-  background: var(--accent);
-  color: white;
+  background: var(--maroon);
+  color: var(--gold-soft);
   cursor: pointer;
   font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
+
+#lookup-form button:hover { background: var(--maroon-light); }
 
 .ratio-grid {
   display: grid;
@@ -195,11 +273,13 @@ a.stock-link:hover { text-decoration: underline; }
   color: var(--muted);
   font-size: 0.75rem;
   text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 .ratio-card .value {
   font-size: 1.1rem;
   margin-top: 0.25rem;
+  font-family: var(--font-display);
 }
 
 .verdict-grid {
@@ -213,6 +293,7 @@ a.stock-link:hover { text-decoration: underline; }
   border-radius: var(--radius);
   padding: 0.9rem;
   border: 1px solid var(--border);
+  background: var(--panel);
 }
 
 .verdict-card.pass {
@@ -251,4 +332,6 @@ footer {
   color: var(--muted);
   font-size: 0.8rem;
   padding: 2rem 1rem;
+  border-top: 1px solid var(--border);
+  margin-top: 2rem;
 }

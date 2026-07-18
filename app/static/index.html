@@ -22,11 +22,17 @@
     <section id="tab-fantastic-four" class="tab-panel active">
       <div class="screen-tabs" id="ff-tabs"></div>
       <div id="ff-summary" class="summary"></div>
+      <div class="panel-toolbar">
+        <button id="ff-verify-btn" class="verify-btn" disabled>Verify</button>
+      </div>
       <div id="ff-results" class="results"></div>
     </section>
 
     <section id="tab-community" class="tab-panel">
       <p class="hint">Screener.in's pre-made community screens.</p>
+      <div class="panel-toolbar">
+        <button id="community-verify-btn" class="verify-btn" disabled>Verify</button>
+      </div>
       <div id="community-list" class="results"></div>
     </section>
 
@@ -35,6 +41,9 @@
         <input id="lookup-input" type="text" placeholder="Enter symbol e.g. TCS, INFY, GOLDIAM" required />
         <button type="submit">Scan</button>
       </form>
+      <div class="panel-toolbar">
+        <button id="lookup-verify-btn" class="verify-btn" disabled>Verify</button>
+      </div>
       <div id="lookup-results"></div>
     </section>
   </main>

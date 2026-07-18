@@ -21,6 +21,28 @@ async function api(path) {
   return res.json();
 }
 
+// --- Verify (save current data to a local JSON file) --------------------
+
+function downloadJSON(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = el("a", { href: url, download: filename });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function wireVerifyButton(buttonId, getData, getFilenamePrefix) {
+  const btn = $(`#${buttonId}`);
+  btn.addEventListener("click", () => {
+    const data = getData();
+    if (!data) return;
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    downloadJSON(`${getFilenamePrefix()}-${stamp}.json`, data);
+  });
+}
+
 // --- Tab switching -----------------------------------------------------
 
 $$(".tab-btn").forEach((btn) => {
@@ -81,6 +103,7 @@ function renderStocksTable(container, stocks) {
 // --- Fantastic Four ------------------------------------------------------
 
 let ffActiveKey = null;
+let ffCurrentData = null;
 
 async function initFantasticFour() {
   const tabsEl = $("#ff-tabs");
@@ -94,20 +117,26 @@ async function initFantasticFour() {
   const strongBtn = el("button", { text: "⭐ Strong Picks", "data-key": "strong_picks" });
   strongBtn.addEventListener("click", () => loadFantasticFour("strong_picks"));
   tabsEl.appendChild(strongBtn);
+  wireVerifyButton("ff-verify-btn", () => ffCurrentData, () => `stocksiq-${ffActiveKey || "screen"}`);
   if (keys.length) loadFantasticFour(keys[0]);
 }
 
 async function loadFantasticFour(key) {
   ffActiveKey = key;
+  ffCurrentData = null;
   $$("#ff-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.key === key));
   const summaryEl = $("#ff-summary");
   const resultsEl = $("#ff-results");
+  const verifyBtn = $("#ff-verify-btn");
+  verifyBtn.disabled = true;
   summaryEl.textContent = "";
   resultsEl.innerHTML = '<p class="loading">Loading…</p>';
   try {
     const data = await api(`/api/fantastic-four/${key}`);
+    ffCurrentData = data;
     summaryEl.textContent = `${data.description} — ${data.summary}`;
     renderStocksTable(resultsEl, data.stocks);
+    verifyBtn.disabled = false;
   } catch (e) {
     resultsEl.innerHTML = "";
     resultsEl.appendChild(el("p", { class: "error", text: e.message }));
@@ -116,11 +145,15 @@ async function loadFantasticFour(key) {
 
 // --- Community screens -----------------------------------------------------
 
+let communityCurrentData = null;
+
 async function initCommunityScreens() {
   const listEl = $("#community-list");
+  const verifyBtn = $("#community-verify-btn");
   listEl.innerHTML = '<p class="loading">Loading…</p>';
   try {
     const data = await api("/api/community-screens");
+    communityCurrentData = data;
     listEl.innerHTML = "";
     const ul = el("ul");
     for (const screen of data.screens) {
@@ -129,28 +162,40 @@ async function initCommunityScreens() {
       ul.appendChild(li);
     }
     listEl.appendChild(ul);
+    verifyBtn.disabled = false;
   } catch (e) {
     listEl.innerHTML = "";
     listEl.appendChild(el("p", { class: "error", text: e.message }));
   }
+  wireVerifyButton("community-verify-btn", () => communityCurrentData, () => "stocksiq-community-screens");
 }
 
 // --- Stock lookup ------------------------------------------------------
+
+let lookupCurrentData = null;
+let lookupCurrentSymbol = null;
 
 $("#lookup-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const symbol = $("#lookup-input").value.trim();
   if (!symbol) return;
   const resultsEl = $("#lookup-results");
+  const verifyBtn = $("#lookup-verify-btn");
+  verifyBtn.disabled = true;
   resultsEl.innerHTML = '<p class="loading">Scanning…</p>';
   try {
     const data = await api(`/api/stock/${encodeURIComponent(symbol)}`);
+    lookupCurrentData = data;
+    lookupCurrentSymbol = symbol;
     renderLookupResult(resultsEl, data);
+    verifyBtn.disabled = false;
   } catch (e2) {
     resultsEl.innerHTML = "";
     resultsEl.appendChild(el("p", { class: "error", text: e2.message }));
   }
 });
+
+wireVerifyButton("lookup-verify-btn", () => lookupCurrentData, () => `stocksiq-lookup-${lookupCurrentSymbol || "stock"}`);
 
 function renderLookupResult(container, data) {
   container.innerHTML = "";
