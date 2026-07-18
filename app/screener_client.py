@@ -327,16 +327,24 @@ async def get_full_ratios(symbol: str) -> dict[str, str]:
     except Exception:
         pass
 
-    # Shareholding pattern: latest-quarter Promoters row, plus its
-    # preceding quarter (to compute the change) and a pledge % if Screener
-    # shows one alongside it.
+    # Shareholding pattern: latest-quarter Promoters row, plus its preceding
+    # quarter (to compute the change), and pledging. Screener.in only
+    # renders an explicit "Pledged" line when pledging is genuinely
+    # non-zero - for a clean stock there's nothing to scrape, which used to
+    # look identical to a scrape failure and forced every result to Amber.
+    # The fix: absence of a "Pledg" mention while the Promoter row itself
+    # rendered fine means 0%, not Unknown. Absence of the whole
+    # shareholding section (promoter_row_found stays False) is the real
+    # failure signal and is left alone.
     try:
-        shp_table = soup.find(id=re.compile("quarterly-shp|shareholding", re.I))
-        if shp_table:
-            for tr in shp_table.find_all("tr"):
+        shp_section = soup.find(id=re.compile("quarterly-shp|shareholding", re.I))
+        promoter_row_found = False
+        if shp_section:
+            for tr in shp_section.find_all("tr"):
                 cells = tr.find_all("td")
                 if len(cells) < 2 or "promoter" not in _clean(cells[0].get_text()).lower():
                     continue
+                promoter_row_found = True
                 values = [_clean(c.get_text()) for c in cells[1:]]
                 if values:
                     ratios["Promoter holding"] = values[-1]
@@ -347,10 +355,15 @@ async def get_full_ratios(symbol: str) -> dict[str, str]:
                         ratios["Change in promoter holding"] = f"{latest_n - prev_n:.2f}"
                     except ValueError:
                         pass
-                pledge_el = cells[0].find(class_=re.compile("sub|pledge", re.I))
-                if pledge_el:
-                    ratios["Pledged percentage"] = _clean(pledge_el.get_text())
                 break
+            if promoter_row_found:
+                pledge_text = shp_section.find(string=re.compile("pledg", re.I))
+                if pledge_text:
+                    match = re.search(r"[\d.]+", str(pledge_text))
+                    if match:
+                        ratios["Pledged percentage"] = match.group()
+                else:
+                    ratios.setdefault("Pledged percentage", "0.00")
     except Exception:
         pass
 

@@ -133,12 +133,41 @@ def _hard_gt(value: float | None, threshold: float, label: str) -> tuple[str, st
     return "fail", f"{label} {value:g} fails the hard >{threshold:g} filter"
 
 
-def _hard_lt(value: float | None, threshold: float, label: str) -> tuple[str, str]:
+def _hard_lt(value: float | None, threshold: float, label: str, query_confirmed: bool = False) -> tuple[str, str]:
     if value is None:
+        if query_confirmed:
+            # The lens's own screener query already filters on this exact
+            # field at this threshold - a row that comes back in the
+            # results has therefore already cleared it, even if the
+            # company page has nothing to scrape for it (see the pledge
+            # note below on why that page-level absence isn't itself a
+            # failure signal).
+            return "pass", ""
         return "unknown", f"{label}: not in this screen's columns - cannot verify this hard filter"
     if value < threshold:
         return "pass", ""
     return "fail", f"{label} {value:g} fails the hard <{threshold:g} filter"
+
+
+_PLEDGE_QUERY_RE = re.compile(r"pledged percentage\s*<\s*([\d.]+)", re.I)
+
+
+def _query_pledge_threshold(lens_key: str) -> float | None:
+    """The pledging ceiling this lens's own screener query already
+    enforces, if any. Screener.in's shareholding-pattern page only shows a
+    Pledged row/value when pledging is genuinely non-zero - for a clean
+    (0% pledge) stock there is nothing to scrape, which used to look
+    identical to a scrape failure and forced every result to Amber. A row
+    that came back from a query already filtering on this field has
+    already cleared it by construction, regardless of whether the page
+    itself exposes a re-checkable value."""
+    from app.fantastic_four import FANTASTIC_FOUR  # local import - avoids a cycle at module load
+
+    screen = FANTASTIC_FOUR.get(lens_key)
+    if not screen:
+        return None
+    match = _PLEDGE_QUERY_RE.search(screen["query"])
+    return float(match.group(1)) if match else None
 
 
 # ---------------------------------------------------------------------------
@@ -391,10 +420,15 @@ async def _mb_scan(row: dict) -> dict:
     mcap = _find(row, ("market", "cap"))
     pe = _find(row, ("price", "earning"), ("p/e",))
 
+    pledge_threshold = 5
+    query_pledge = _query_pledge_threshold("mb_scan")
     checks = [
         _hard_gt(roce, 20, "ROCE"),
         _hard_lt(de, 0.5, "Debt/Equity"),
-        _hard_lt(pledge, 5, "Pledging %"),
+        _hard_lt(
+            pledge, pledge_threshold, "Pledging %",
+            query_confirmed=query_pledge is not None and query_pledge <= pledge_threshold,
+        ),
         _hard_gt(promoter, 40, "Promoter holding %"),
         _hard_gt(promoter_chg, -2, "Change in promoter holding"),
         _hard_gt(sales5, 10, "5yr sales growth"),
@@ -437,11 +471,16 @@ async def _quality_scan(row: dict) -> dict:
     promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
     pe = _find(row, ("price", "earning"), ("p/e",))
 
+    pledge_threshold = 10
+    query_pledge = _query_pledge_threshold("quality_scan")
     checks = [
         _hard_gt(roce, 18, "ROCE"),
         _hard_gt(roe, 15, "ROE"),
         _hard_lt(de, 0.75, "Debt/Equity"),
-        _hard_lt(pledge, 10, "Pledging %"),
+        _hard_lt(
+            pledge, pledge_threshold, "Pledging %",
+            query_confirmed=query_pledge is not None and query_pledge <= pledge_threshold,
+        ),
         _hard_gt(sales5, 8, "5yr sales growth"),
         _hard_gt(profit5, 8, "5yr profit growth"),
         _hard_gt(opm, 12, "OPM"),
@@ -475,11 +514,16 @@ async def _deep_value(row: dict) -> dict:
     # labeled column ever shows up (e.g. a saved-screen custom column).
     down_from_high = _find(row, ("down",), ("down", "52"))
 
+    pledge_threshold = 5
+    query_pledge = _query_pledge_threshold("deep_value")
     checks = [
         _hard_gt(roce, 16, "ROCE"),
         _hard_lt(de, 0.6, "Debt/Equity"),
         _hard_gt(promoter, 45, "Promoter holding %"),
-        _hard_lt(pledge, 5, "Pledging %"),
+        _hard_lt(
+            pledge, pledge_threshold, "Pledging %",
+            query_confirmed=query_pledge is not None and query_pledge <= pledge_threshold,
+        ),
         _hard_gt(sales5, 10, "5yr sales growth"),
         _hard_lt(pe, 18, "P/E"),
         _hard_lt(pb, 3, "Price/Book"),

@@ -2,10 +2,10 @@
 
 This documents **exactly** what `app/rag_engine.py` does, field by field, so you can trace
 any live result back to a specific line of logic. v2 incorporates the 5 gap fixes from the
-"RAG_SCORING_LOGIC — GAP FIXES (v2)" review. v2.1 fixes the actual root cause of the
-persistent "everything is Amber" symptom (see below); v2.2 fixes the same symptom's final
-remaining cause, Debt/Equity. If a result still looks wrong after reading this, the fix is
-almost always one of:
+"RAG_SCORING_LOGIC — GAP FIXES (v2)" review. v2.1 and v2.2 fix the actual root causes of the
+persistent "everything is Amber" symptom (missing screen columns, then Debt/Equity); v2.3
+fixes its final cause, Pledging %. If a result still looks wrong after reading this, the fix
+is almost always one of:
 
 1. A column-header keyword match in `_find()` doesn't match what Screener.in actually
    named that column (see "How to verify against a real result" at the bottom).
@@ -35,6 +35,28 @@ calls this (capped at 3 concurrent requests, on top of the global request thrott
 Debt/Equity is skipped (left Unknown, never forced) for balance sheets that don't have a
 plain "Borrowings" row — banks/NBFCs report structurally differently (deposits, not
 borrowings) and applying this formula to them would be actively wrong, not just imprecise.
+
+## v2.3 — Pledging %'s final blocker: absence isn't always Unknown
+
+Even with v2.1/v2.2, every single result still capped at Amber for one reason: Pledging %
+was never resolving. Root cause (confirmed, not guessed this time): Screener.in's
+shareholding-pattern page only renders an explicit "Pledged" line when pledging is
+genuinely non-zero — for a clean stock there's nothing on the page to scrape at all, which
+is indistinguishable from a scrape failure by looking at markup alone.
+
+Two-part fix:
+- **Trust the query filter first.** All four Fantastic Four queries already filter on
+  `Pledged percentage < N` (5/10/20/5 for mb_scan/quality_scan/punts/deep_value). A row
+  that came back from that query has therefore already cleared the pledging check by
+  construction — `_query_pledge_threshold()` reads the threshold straight out of
+  `fantastic_four.py`'s query string, and `_hard_lt(..., query_confirmed=True)` marks the
+  check as a verified pass without needing a scraped value at all. This is the primary
+  fix and covers essentially every current result.
+- **Fallback for lenses without a pledge filter**, or if the query threshold is looser than
+  the Layer 1 threshold: `get_full_ratios()` now distinguishes "the whole shareholding
+  section is missing" (a real scrape failure, stays Unknown) from "the Promoter row
+  rendered fine but no 'Pledg' text appears anywhere in that section" (Screener's
+  convention for 0%, resolved as `"0.00"`).
 
 Also fixed in this pass: `deep_value`'s "Down from 52w high" check looked for a header
 containing both "down" and "52" - but the real column is literally `"Down %"`, no "52" in
