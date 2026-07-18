@@ -2,27 +2,43 @@
 
 A small FastAPI + vanilla-JS site over Screener.in for:
 
-- **Vikrant's Fantastic Four** — four standing screens (MB Scan, Quality Scan, Punts, Deep Value) as live, refreshable result tables, each row deep-dived and tagged with a 🟢/🟡/🔴 **RAG status**.
+- **Vikrant's Fantastic Four** — four standing screens (MB Scan, Quality Scan, Punts, Deep Value) as live, refreshable result tables, each row deep-dived and tagged with a 🟢/🟡/🔴 **RAG dot**.
+- **Strong Picks** — a fifth tab aggregating every stock that came out Green in one or more of the other four screens, tagged with which screen(s) it's coming from.
 - **Community Screens** — Screener.in's own pre-made screens, listed by name/link.
 - **Stock Lookup** — enter any symbol, see its quick ratios and whether it currently passes each Fantastic Four screen's hard filters.
 
 ## RAG status (deep-dive)
 
-Every row returned by a Fantastic Four screen is re-evaluated against that lens's hard
-filters and auto-disqualifiers from Vikrant's Final Master Framework (`app/rag_engine.py`),
-using the ratio columns Screener.in already returned for that query:
+Every row returned by a Fantastic Four screen is deep-dived by `app/rag_engine.py`, which
+implements the **IND SCAN 3-layer scoring spec** (July 2026) rather than one flat hard-AND
+filter:
 
-- 🟢 **Green** — clears every hard filter for that lens with current data
-- 🟡 **Amber** — passes but borderline on a filter, a column is missing to verify one, or it
-  trips a named risk flag (e.g. Stage 1B illiquidity, valuation stretch, "verify not a falling
-  knife"). MB PUNT rows are always capped at Amber at best — they're inherently speculative.
-- 🔴 **Red** — fails a hard filter or trips a named auto-disqualifier (pledging, P/E, market cap)
+- **Layer 1 — hard filters.** Binary gate, per lens, thresholds from the Final Master
+  Framework (MB Scan: ROCE, D/E, pledging, promoter holding + its change, 5yr sales/profit
+  growth; similarly for Quality Scan and Deep Value). Any *known* filter failure, or a named
+  auto-disqualifier (mcap, P/E, promoter holding < 35%), is immediate 🔴 **Red** — the specific
+  filter is named in the hover tooltip. A filter the screen's columns don't cover is reported
+  **Unknown**, not silently passed or failed.
+- **Layer 2 — quality score (Q1–Q8).** A judgment score, not hard-AND. Only 4 of the 8 checks
+  are derivable from scraped Screener columns (cash conversion, receivable days, capex load,
+  concentration); the other 4 (margin-trend quality, PAT-growth source, moat, notes-to-accounts)
+  need an annual-report/MD&A/concall read this app can't do. Those are reported **Unknown and
+  excluded from the score** — never defaulted to a fail. (Defaulting missing qualitative checks
+  to zero is what makes every result cap out at Amber; this spec exists specifically to avoid
+  that.)
+- **Layer 3 — valuation.** Can only downgrade a clean pass to Amber ("good business, bad price
+  right now" — e.g. PEG > 1), never upgrade a failing one.
 
-Hover a RAG cell to see the specific reasons behind its verdict. This re-verifies the
-screen's own numbers per stock rather than only trusting query membership, but it is still a
-**quantitative deep-dive only**. It does not attempt the qualitative Stage 4 checks (annual
-report/MD&A, concall highlights, technical chart, shareholding trend) from the full IND SCAN
-framework — those still need a manual or Claude-assisted deep-dive.
+🟢 **Green** requires a Layer 1 pass with *no unverifiable filters*, a Layer 2 score at or above
+the ~5/8 threshold, and non-stretched valuation. 🟡 **Amber** covers everything short of that —
+unverifiable hard filters, a mid/weak/unscoreable Layer 2 score, valuation stretch, or MB Punt
+(inherently speculative, always capped at Amber at best). 🔴 **Red** is a known Layer 1 failure
+or auto-disqualifier.
+
+Hover a RAG dot to see the specific reasons — including a standing "needs qualitative review"
+note, since Layer 2's four qualitative checks are never fully automatable from Screener data
+alone. This is a **quantitative deep-dive only**; it does not attempt Stage 4 (annual report,
+concall, technical chart, shareholding trend) from the full IND SCAN framework.
 
 ## Local development
 
