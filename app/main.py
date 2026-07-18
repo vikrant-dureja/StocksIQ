@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
+from app import rag_engine
 from app import screener_client as sc
 from app.fantastic_four import FANTASTIC_FOUR
 
@@ -66,13 +67,29 @@ async def fantastic_four_list():
     }
 
 
+def _attach_rag(key: str, stock: dict) -> dict:
+    """Deep-dive one row against its lens's framework rules (see rag_engine.py)
+    and surface the verdict as the row's first column, RAG-style."""
+    verdict = rag_engine.evaluate(key, stock)
+    row = {"RAG": verdict["label"], **stock}
+    row["_rag_reasons"] = " | ".join(verdict["reasons"])
+    return row
+
+
 async def _get_screen_results(key: str, refresh: bool = False) -> dict:
-    """Raw {summary, stocks} for a Fantastic Four screen, cached under one key
-    shared by every caller so results (and their shape) stay consistent."""
+    """{summary, stocks} for a Fantastic Four screen, cached under one key
+    shared by every caller so results (and their shape) stay consistent.
+    Each stock row carries a deep-dived RAG verdict for this lens."""
     if refresh:
         _CACHE.pop(f"ff:{key}", None)
     screen = FANTASTIC_FOUR[key]
-    return await _cached(f"ff:{key}", lambda: sc.screen_stocks_all_pages(screen["query"]))
+
+    async def fetch():
+        result = await sc.screen_stocks_all_pages(screen["query"])
+        result["stocks"] = [_attach_rag(key, stock) for stock in result["stocks"]]
+        return result
+
+    return await _cached(f"ff:{key}", fetch)
 
 
 @app.get("/api/fantastic-four/{key}")
