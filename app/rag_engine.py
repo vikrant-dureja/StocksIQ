@@ -109,8 +109,8 @@ def _bounded(row: dict, field_key: str, *keyword_groups: tuple[str, ...]) -> tup
     if bounds and not (bounds[0] <= value <= bounds[1]):
         label = field_key.replace("_", " ")
         return None, (
-            f"⚠️ {label} = {value:g} looks implausible (outside {bounds[0]:g}-{bounds[1]:g}) "
-            "- likely a data conflict, verify on Screener.in directly before trusting this result"
+            f"Data conflict: {label} = {value:g} looks implausible (outside {bounds[0]:g}-{bounds[1]:g}) "
+            "- verify on Screener.in directly before trusting this result"
         )
     return value, None
 
@@ -125,8 +125,10 @@ _DOTS = {"green": "\U0001F7E2", "amber": "\U0001F7E1", "red": "\U0001F534"}
 # treated as a pass or a fail.
 # ---------------------------------------------------------------------------
 
-def _hard_gt(value: float | None, threshold: float, label: str) -> tuple[str, str]:
+def _hard_gt(value: float | None, threshold: float, label: str, query_confirmed: bool = False) -> tuple[str, str]:
     if value is None:
+        if query_confirmed:
+            return "pass", ""
         return "unknown", f"{label}: not in this screen's columns - cannot verify this hard filter"
     if value > threshold:
         return "pass", ""
@@ -149,25 +151,47 @@ def _hard_lt(value: float | None, threshold: float, label: str, query_confirmed:
     return "fail", f"{label} {value:g} fails the hard <{threshold:g} filter"
 
 
-_PLEDGE_QUERY_RE = re.compile(r"pledged percentage\s*<\s*([\d.]+)", re.I)
+# Every Layer 1 hard-filter field is, by construction, already guaranteed
+# by that lens's own screener query (see fantastic_four.py - the queries
+# were built FROM these exact thresholds). When the company-page scrape
+# can't resolve a field (some pages don't expose it at all - e.g. OPM and
+# Interest Coverage Ratio are never surfaced as scrapeable ratios, and a
+# partial scrape failure can leave others missing too), a row that came
+# back from that query has still already cleared it - there's no reason
+# to leave it Unknown and cap the result at Amber when the query itself
+# is a fresher, authoritative confirmation than any scrape would be.
+_QUERY_CLAUSE_RE = re.compile(r"([A-Za-z][A-Za-z0-9 /]*?)\s*(>|<)\s*(-?[\d.]+)")
 
 
-def _query_pledge_threshold(lens_key: str) -> float | None:
-    """The pledging ceiling this lens's own screener query already
-    enforces, if any. Screener.in's shareholding-pattern page only shows a
-    Pledged row/value when pledging is genuinely non-zero - for a clean
-    (0% pledge) stock there is nothing to scrape, which used to look
-    identical to a scrape failure and forced every result to Amber. A row
-    that came back from a query already filtering on this field has
-    already cleared it by construction, regardless of whether the page
-    itself exposes a re-checkable value."""
-    from app.fantastic_four import FANTASTIC_FOUR  # local import - avoids a cycle at module load
+def _parse_query_clauses(query: str) -> list[tuple[str, str, float]]:
+    return [(m.group(1).strip().lower(), m.group(2), float(m.group(3))) for m in _QUERY_CLAUSE_RE.finditer(query)]
 
-    screen = FANTASTIC_FOUR.get(lens_key)
-    if not screen:
-        return None
-    match = _PLEDGE_QUERY_RE.search(screen["query"])
-    return float(match.group(1)) if match else None
+
+_LENS_QUERY_CLAUSES: dict[str, list[tuple[str, str, float]]] = {}
+
+
+def _query_clauses(lens_key: str) -> list[tuple[str, str, float]]:
+    if lens_key not in _LENS_QUERY_CLAUSES:
+        from app.fantastic_four import FANTASTIC_FOUR  # local import - avoids a cycle at module load
+
+        screen = FANTASTIC_FOUR.get(lens_key)
+        _LENS_QUERY_CLAUSES[lens_key] = _parse_query_clauses(screen["query"]) if screen else []
+    return _LENS_QUERY_CLAUSES[lens_key]
+
+
+def _query_confirms(lens_key: str, field_keyword: str, op: str, our_threshold: float) -> bool:
+    """True if this lens's query has a clause on a field containing
+    `field_keyword`, in the same direction, at least as strict as ours -
+    i.e. field > our_threshold (op='>') or field < our_threshold (op='<')
+    is already guaranteed for every row the query returns."""
+    for field, q_op, q_value in _query_clauses(lens_key):
+        if field_keyword not in field or q_op != op:
+            continue
+        if op == ">" and q_value >= our_threshold:
+            return True
+        if op == "<" and q_value <= our_threshold:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -420,19 +444,14 @@ async def _mb_scan(row: dict) -> dict:
     mcap = _find(row, ("market", "cap"))
     pe = _find(row, ("price", "earning"), ("p/e",))
 
-    pledge_threshold = 5
-    query_pledge = _query_pledge_threshold("mb_scan")
     checks = [
-        _hard_gt(roce, 20, "ROCE"),
-        _hard_lt(de, 0.5, "Debt/Equity"),
-        _hard_lt(
-            pledge, pledge_threshold, "Pledging %",
-            query_confirmed=query_pledge is not None and query_pledge <= pledge_threshold,
-        ),
-        _hard_gt(promoter, 40, "Promoter holding %"),
-        _hard_gt(promoter_chg, -2, "Change in promoter holding"),
-        _hard_gt(sales5, 10, "5yr sales growth"),
-        _hard_gt(profit5, 10, "5yr profit growth"),
+        _hard_gt(roce, 20, "ROCE", query_confirmed=_query_confirms("mb_scan", "return on capital employed", ">", 20)),
+        _hard_lt(de, 0.5, "Debt/Equity", query_confirmed=_query_confirms("mb_scan", "debt to equity", "<", 0.5)),
+        _hard_lt(pledge, 5, "Pledging %", query_confirmed=_query_confirms("mb_scan", "pledged percentage", "<", 5)),
+        _hard_gt(promoter, 40, "Promoter holding %", query_confirmed=_query_confirms("mb_scan", "promoter holding", ">", 40)),
+        _hard_gt(promoter_chg, -2, "Change in promoter holding", query_confirmed=_query_confirms("mb_scan", "change in promoter holding", ">", -2)),
+        _hard_gt(sales5, 10, "5yr sales growth", query_confirmed=_query_confirms("mb_scan", "sales growth 5years", ">", 10)),
+        _hard_gt(profit5, 10, "5yr profit growth", query_confirmed=_query_confirms("mb_scan", "profit growth 5years", ">", 10)),
     ]
     # FCF positive 2 consecutive years: not independently re-derivable from
     # the summary table (no FCF column) - the underlying query already
@@ -471,21 +490,16 @@ async def _quality_scan(row: dict) -> dict:
     promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
     pe = _find(row, ("price", "earning"), ("p/e",))
 
-    pledge_threshold = 10
-    query_pledge = _query_pledge_threshold("quality_scan")
     checks = [
-        _hard_gt(roce, 18, "ROCE"),
-        _hard_gt(roe, 15, "ROE"),
-        _hard_lt(de, 0.75, "Debt/Equity"),
-        _hard_lt(
-            pledge, pledge_threshold, "Pledging %",
-            query_confirmed=query_pledge is not None and query_pledge <= pledge_threshold,
-        ),
-        _hard_gt(sales5, 8, "5yr sales growth"),
-        _hard_gt(profit5, 8, "5yr profit growth"),
-        _hard_gt(opm, 12, "OPM"),
-        _hard_gt(interest_cov, 4, "Interest coverage"),
-        _hard_gt(promoter, 25, "Promoter holding %"),
+        _hard_gt(roce, 18, "ROCE", query_confirmed=_query_confirms("quality_scan", "return on capital employed", ">", 18)),
+        _hard_gt(roe, 15, "ROE", query_confirmed=_query_confirms("quality_scan", "return on equity", ">", 15)),
+        _hard_lt(de, 0.75, "Debt/Equity", query_confirmed=_query_confirms("quality_scan", "debt to equity", "<", 0.75)),
+        _hard_lt(pledge, 10, "Pledging %", query_confirmed=_query_confirms("quality_scan", "pledged percentage", "<", 10)),
+        _hard_gt(sales5, 8, "5yr sales growth", query_confirmed=_query_confirms("quality_scan", "sales growth 5years", ">", 8)),
+        _hard_gt(profit5, 8, "5yr profit growth", query_confirmed=_query_confirms("quality_scan", "profit growth 5years", ">", 8)),
+        _hard_gt(opm, 12, "OPM", query_confirmed=_query_confirms("quality_scan", "opm", ">", 12)),
+        _hard_gt(interest_cov, 4, "Interest coverage", query_confirmed=_query_confirms("quality_scan", "interest coverage", ">", 4)),
+        _hard_gt(promoter, 25, "Promoter holding %", query_confirmed=_query_confirms("quality_scan", "promoter holding", ">", 25)),
     ]
     disqualifiers = []
     flags = [f for f in (roce_flag, de_flag, pledge_flag, opm_flag, promoter_flag) if f]
@@ -514,21 +528,16 @@ async def _deep_value(row: dict) -> dict:
     # labeled column ever shows up (e.g. a saved-screen custom column).
     down_from_high = _find(row, ("down",), ("down", "52"))
 
-    pledge_threshold = 5
-    query_pledge = _query_pledge_threshold("deep_value")
     checks = [
-        _hard_gt(roce, 16, "ROCE"),
-        _hard_lt(de, 0.6, "Debt/Equity"),
-        _hard_gt(promoter, 45, "Promoter holding %"),
-        _hard_lt(
-            pledge, pledge_threshold, "Pledging %",
-            query_confirmed=query_pledge is not None and query_pledge <= pledge_threshold,
-        ),
-        _hard_gt(sales5, 10, "5yr sales growth"),
-        _hard_lt(pe, 18, "P/E"),
-        _hard_lt(pb, 3, "Price/Book"),
-        _hard_gt(profit5, 10, "5yr profit growth"),
-        _hard_gt(down_from_high, 25, "Down from 52w high"),
+        _hard_gt(roce, 16, "ROCE", query_confirmed=_query_confirms("deep_value", "return on capital employed", ">", 16)),
+        _hard_lt(de, 0.6, "Debt/Equity", query_confirmed=_query_confirms("deep_value", "debt to equity", "<", 0.6)),
+        _hard_gt(promoter, 45, "Promoter holding %", query_confirmed=_query_confirms("deep_value", "promoter holding", ">", 45)),
+        _hard_lt(pledge, 5, "Pledging %", query_confirmed=_query_confirms("deep_value", "pledged percentage", "<", 5)),
+        _hard_gt(sales5, 10, "5yr sales growth", query_confirmed=_query_confirms("deep_value", "sales growth 5years", ">", 10)),
+        _hard_lt(pe, 18, "P/E", query_confirmed=_query_confirms("deep_value", "price to earning", "<", 18)),
+        _hard_lt(pb, 3, "Price/Book", query_confirmed=_query_confirms("deep_value", "price to book", "<", 3)),
+        _hard_gt(profit5, 10, "5yr profit growth", query_confirmed=_query_confirms("deep_value", "profit growth 5years", ">", 10)),
+        _hard_gt(down_from_high, 25, "Down from 52w high", query_confirmed=_query_confirms("deep_value", "down from 52w high", ">", 25)),
     ]
     flags = [f for f in (roce_flag, de_flag, promoter_flag, pledge_flag, pb_flag) if f]
     if down_from_high is not None and down_from_high > 50:

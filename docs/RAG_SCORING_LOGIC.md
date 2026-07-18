@@ -45,17 +45,23 @@ genuinely non-zero — for a clean stock there's nothing on the page to scrape a
 is indistinguishable from a scrape failure by looking at markup alone.
 
 Two-part fix:
-- **Trust the query filter first.** All four Fantastic Four queries already filter on
-  `Pledged percentage < N` (5/10/20/5 for mb_scan/quality_scan/punts/deep_value). A row
-  that came back from that query has therefore already cleared the pledging check by
-  construction — `_query_pledge_threshold()` reads the threshold straight out of
-  `fantastic_four.py`'s query string, and `_hard_lt(..., query_confirmed=True)` marks the
-  check as a verified pass without needing a scraped value at all. This is the primary
-  fix and covers essentially every current result.
-- **Fallback for lenses without a pledge filter**, or if the query threshold is looser than
-  the Layer 1 threshold: `get_full_ratios()` now distinguishes "the whole shareholding
-  section is missing" (a real scrape failure, stays Unknown) from "the Promoter row
-  rendered fine but no 'Pledg' text appears anywhere in that section" (Screener's
+- **Trust the query filter first — generalized to every Layer 1 field, not just pledging.**
+  Every hard-filter field in every lens is, by construction, already guaranteed by that
+  lens's own screener query (the queries were built FROM these exact thresholds - see
+  `fantastic_four.py`). `_query_confirms(lens_key, field_keyword, op, threshold)` parses the
+  lens's query string into `(field, operator, value)` clauses and checks whether one already
+  guarantees at least as strict a bound as ours. Every `_hard_gt`/`_hard_lt` call across
+  `mb_scan`/`quality_scan`/`deep_value` now passes `query_confirmed=` this check. This
+  matters well beyond pledging: `quality_scan`'s OPM and Interest Coverage Ratio, and
+  `deep_value`'s Price/Book, are never exposed as scrapeable fields *anywhere* on
+  Screener.in - without query-trust those two lenses could never reach Green at all, no
+  matter how clean the business. A real scraped value, when one *is* available, always
+  takes priority - query-trust only fills in when the company-page scrape has nothing.
+- **Fallback for pledging specifically** (the field most likely to have no scrapeable value
+  even to trust, since a lens without a pledge filter would have nothing to fall back on):
+  `get_full_ratios()` distinguishes "the whole shareholding section is missing" (a real
+  scrape failure, stays Unknown) from "the Promoter row rendered fine but no 'Pledg' text
+  appears anywhere in that section" (Screener's
   convention for 0%, resolved as `"0.00"`).
 
 Also fixed in this pass: `deep_value`'s "Down from 52w high" check looked for a header
