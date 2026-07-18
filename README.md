@@ -29,11 +29,13 @@ filter:
 - **Layer 3 — valuation.** Can only downgrade a clean pass to Amber ("good business, bad price
   right now" — e.g. PEG > 1), never upgrade a failing one.
 
-🟢 **Green** requires a Layer 1 pass with *no unverifiable filters*, a Layer 2 score at or above
-the ~5/8 threshold, and non-stretched valuation. 🟡 **Amber** covers everything short of that —
-unverifiable hard filters, a mid/weak/unscoreable Layer 2 score, valuation stretch, or MB Punt
-(inherently speculative, always capped at Amber at best). 🔴 **Red** is a known Layer 1 failure
-or auto-disqualifier.
+🟢 **Green** requires a Layer 1 pass with *no unverifiable filters* and non-stretched valuation.
+Layer 2 only pulls this **down** to Amber when it has *actual* data showing a mid/weak score —
+having **no** Layer 2 data at all does not block Green (absence of data isn't evidence of a
+problem; see `docs/RAG_SCORING_LOGIC.md` for why this matters). 🟡 **Amber** covers everything
+short of a clean Green — unverifiable hard filters, a known mid/weak Layer 2 score, valuation
+stretch, or MB Punt (inherently speculative, always capped at Amber at best). 🔴 **Red** is a
+known Layer 1 failure or auto-disqualifier.
 
 Hover a RAG dot to see the specific reasons — including a standing "needs qualitative review"
 note, since Layer 2's four qualitative checks are never fully automatable from Screener data

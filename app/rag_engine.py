@@ -23,11 +23,13 @@ MB PUNT (A3) is a separate, deliberately simpler kill-switch framework and
 does not run through Layers 2-3 - it's inherently speculative and capped at
 Amber even on a clean pass.
 
-Green  = Layer 1 fully verified pass + Layer 2 score >=5/8-equivalent + not
-         valuation-expensive
-Amber  = Layer 1 passes but can't be fully verified, OR Layer 2 score is
-         mid/weak/unscoreable, OR valuation is stretched, OR the lens is
-         MB PUNT
+Green  = Layer 1 fully verified pass, valuation not stretched, and Layer 2
+         either confirms quality (score >=5/8-equivalent) or simply has no
+         numeric data to say otherwise (absence of data never blocks Green
+         - only an actual known weak/mixed score does)
+Amber  = Layer 1 passes but can't be fully verified, OR Layer 2 has actual
+         data showing a mid/weak score, OR valuation is stretched, OR the
+         lens is MB PUNT
 Red    = a known Layer 1 filter fails, or a named auto-disqualifier trips
 """
 from __future__ import annotations
@@ -153,7 +155,11 @@ def _layer2_score(row: dict) -> dict:
     concerns = [msg for status, pts, msg in numeric if status in ("partial", "fail")]
 
     if not known:
-        return {"tier": "insufficient", "concerns": concerns, "unknowns": unknowns}
+        # No numeric Layer 2 signal at all (common - most lenses have no
+        # OCF/capex/concentration columns to read). Absence of data is not
+        # evidence of a problem: don't downgrade for it, just flag it as
+        # unscored so Layer 1 alone can still carry the stock to Green.
+        return {"tier": "unscored", "concerns": concerns, "unknowns": unknowns}
 
     score = sum(pts for _, pts, _ in known)
     ratio = score / len(known)
@@ -212,15 +218,19 @@ def _finalize_scan(
 
     if unknowns:
         status = "amber"
-    elif layer2["tier"] == "green" and not expensive:
+    elif expensive:
+        status = "amber"
+    elif layer2["tier"] in ("green", "unscored"):
+        # A clean, fully-verified Layer 1 pass carries the stock to Green on
+        # its own when Layer 2 has no data to say otherwise (unscored) or
+        # actively confirms quality (green tier). Layer 2 only pulls a
+        # result DOWN - it never blocks Green just for being unavailable.
         status = "green"
     elif layer2["tier"] == "red_lean":
         status = "amber"
         reasons.append("Layer 2 quality score is weak despite hard filters passing - flagged for manual review")
-    else:  # amber tier, expensive, or insufficient numeric data to score
+    else:  # amber tier
         status = "amber"
-        if layer2["tier"] == "insufficient":
-            reasons.append("Not enough numeric data to compute a Layer 2 quality score - needs manual review")
 
     if flags and status == "green":
         status = "amber"
