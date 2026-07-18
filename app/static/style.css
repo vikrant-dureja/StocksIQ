@@ -143,6 +143,11 @@ tr:last-child td { border-bottom: none; }
 .rag-amber { color: var(--warn); }
 .rag-red { color: var(--bad); }
 
+.rag-review-badge {
+  font-size: 0.85em;
+  opacity: 0.85;
+}
+
 a.stock-link { color: var(--accent); text-decoration: none; }
 a.stock-link:hover { text-decoration: underline; }
 

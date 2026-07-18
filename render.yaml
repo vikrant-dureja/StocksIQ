@@ -10,3 +10,10 @@ services:
         sync: false
       - key: SCREENER_PASSWORD
         sync: false
+      # Optional - enables the Layer 2B qualitative RAG review (real
+      # Pass/Fail on moat, margin trend, etc, via Claude + web search).
+      # Leave both unset to keep the app exactly as before, at no cost.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ENABLE_QUALITATIVE_REVIEW
+        sync: false

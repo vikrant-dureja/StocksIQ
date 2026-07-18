@@ -67,13 +67,16 @@ async def fantastic_four_list():
     }
 
 
-def _attach_rag(key: str, stock: dict) -> dict:
+async def _attach_rag(key: str, stock: dict) -> dict:
     """Deep-dive one row against its lens's framework rules (see rag_engine.py)
-    and surface the verdict as the row's first column, RAG-style."""
-    verdict = rag_engine.evaluate(key, stock)
+    and surface the verdict as the row's first column, RAG-style. Async
+    because a Layer-1-passing row may trigger an optional Layer 2B
+    qualitative API call (see app/qualitative_engine.py)."""
+    verdict = await rag_engine.evaluate(key, stock)
     row = {"RAG": verdict["dot"], **stock}
     row["_rag_status"] = verdict["status"]
     row["_rag_reasons"] = f"{verdict['label']} - " + " | ".join(verdict["reasons"])
+    row["_needs_qual_review"] = verdict.get("needs_review", False)
     return row
 
 
@@ -87,7 +90,7 @@ async def _get_screen_results(key: str, refresh: bool = False) -> dict:
 
     async def fetch():
         result = await sc.screen_stocks_all_pages(screen["query"])
-        result["stocks"] = [_attach_rag(key, stock) for stock in result["stocks"]]
+        result["stocks"] = await asyncio.gather(*(_attach_rag(key, stock) for stock in result["stocks"]))
         return result
 
     return await _cached(f"ff:{key}", fetch)

@@ -19,13 +19,15 @@ filter:
   auto-disqualifier (mcap, P/E, promoter holding < 35%), is immediate 🔴 **Red** — the specific
   filter is named in the hover tooltip. A filter the screen's columns don't cover is reported
   **Unknown**, not silently passed or failed.
-- **Layer 2 — quality score (Q1–Q8).** A judgment score, not hard-AND. Only 4 of the 8 checks
-  are derivable from scraped Screener columns (cash conversion, receivable days, capex load,
-  concentration); the other 4 (margin-trend quality, PAT-growth source, moat, notes-to-accounts)
-  need an annual-report/MD&A/concall read this app can't do. Those are reported **Unknown and
-  excluded from the score** — never defaulted to a fail. (Defaulting missing qualitative checks
-  to zero is what makes every result cap out at Amber; this spec exists specifically to avoid
-  that.)
+- **Layer 2 — quality score (Q1–Q8).** A judgment score, not hard-AND. Cash conversion,
+  receivable days, and capex load attempt a numeric read from scraped Screener columns; the
+  rest (margin-trend quality, PAT-growth source, moat, notes-to-accounts, concentration) need
+  an annual-report/MD&A/concall read. By default those are reported **Unknown and excluded
+  from the score** — never defaulted to a fail. (Defaulting missing qualitative checks to zero
+  is what makes every result cap out at Amber; this spec exists specifically to avoid that.)
+  Optionally, set `ANTHROPIC_API_KEY` + `ENABLE_QUALITATIVE_REVIEW=true` to have those
+  resolved for real via one Claude + web-search call per stock that already clears Layer 1
+  (bounded cost, 7-day cache) — see `docs/RAG_SCORING_LOGIC.md` for details and cost notes.
 - **Layer 3 — valuation.** Can only downgrade a clean pass to Amber ("good business, bad price
   right now" — e.g. PEG > 1), never upgrade a failing one.
 
@@ -37,10 +39,12 @@ short of a clean Green — unverifiable hard filters, a known mid/weak Layer 2 s
 stretch, or MB Punt (inherently speculative, always capped at Amber at best). 🔴 **Red** is a
 known Layer 1 failure or auto-disqualifier.
 
-Hover a RAG dot to see the specific reasons — including a standing "needs qualitative review"
-note, since Layer 2's four qualitative checks are never fully automatable from Screener data
-alone. This is a **quantitative deep-dive only**; it does not attempt Stage 4 (annual report,
-concall, technical chart, shareholding trend) from the full IND SCAN framework.
+Hover a RAG dot to see the specific reasons. Whenever the qualitative Layer 2 checks weren't
+actually resolved (i.e. the optional LLM review above is off), a 🔍 badge shows **inline next
+to the dot** — not hover-only — so a Green never looks fully verified when it isn't. Values
+prone to Screener.in data drift (P/B, ROCE, D/E, promoter %, pledging %, OPM, PEG) are also
+sanity-bounds-checked; an implausible value shows a ⚠️ "verify on Screener.in directly" flag
+instead of silently driving the result.
 
 ## Local development
 
@@ -63,6 +67,10 @@ Open http://localhost:8000
    stored in the repo or in git history.
 4. Deploy. The app logs into Screener.in on startup; check `/api/health` to confirm
    `logged_in: true`.
+5. (Optional) To turn on the Layer 2B qualitative review — real Pass/Fail answers for moat,
+   margin trend, etc, instead of always-Unknown — also set `ANTHROPIC_API_KEY` (your own key;
+   this makes real, billed API calls) and `ENABLE_QUALITATIVE_REVIEW=true`. Leave both unset
+   to keep the app exactly as before, at no extra cost.
 
 ## Notes
 

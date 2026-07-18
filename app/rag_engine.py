@@ -1,36 +1,48 @@
-"""RAG (Red/Amber/Green) deep-dive engine — IND SCAN 3-layer scoring spec.
+"""RAG (Red/Amber/Green) deep-dive engine — IND SCAN 3-layer scoring spec (v2).
 
 Implements the scoring architecture from Vikrant's "IND SCAN Scoring Logic
-Specification" (July 2026), not a single flat hard-AND filter:
+Specification" (July 2026) plus the v2 gap-fix pass, not a single flat
+hard-AND filter:
 
   Layer 1 - HARD FILTERS: binary gate, per-lens (thresholds from the Final
             Master Framework's A1/A2/A4 tables). Any known failure or named
             auto-disqualifier => RED immediately, filter named in the output.
+            Numeric fields prone to Screener.in data drift (P/B, ROCE, D/E,
+            promoter %, pledging %, OPM) are sanity-bounds-checked first -
+            an implausible value (e.g. the confirmed real case of Bondada
+            Engineering showing P/B of 5.31 on one page and 54.51 on
+            another) is treated as Unknown plus a standing "verify" flag,
+            never used as-is.
   Layer 2 - QUALITY SCORE (Q1-Q8, 0-8): judgment checks, NOT hard-AND.
-            Only Q4 (cash conversion), Q5 (receivable days), Q7 (capex load)
-            and Q8 (concentration) are derivable from scraped Screener
-            columns. Q1 (margin trend), Q2 (PAT-growth source), Q3 (moat)
-            and Q6 (notes-to-accounts) need an annual-report/MD&A/concall
-            read this app cannot do - they are reported "Unknown" and
-            EXCLUDED from the scoring denominator, never defaulted to a
-            fail. That false-zero-for-missing-data is the exact bug this
-            spec was written to fix (it caps every stock at Amber otherwise
-            - see Layer2B in the spec).
+            Q4 (cash conversion), Q5 (receivable days) and Q7 (capex load)
+            attempt a numeric read from scraped Screener columns. Q1
+            (margin trend), Q2 (PAT-growth source), Q3 (moat), Q6
+            (notes-to-accounts) and Q8 (concentration) need an actual
+            annual-report/MD&A/concall read - by default they're reported
+            "Unknown" and EXCLUDED from the scoring denominator, never
+            defaulted to a fail (that false-zero-for-missing-data was the
+            core bug this spec fixes). If ENABLE_QUALITATIVE_REVIEW is on
+            (see app/qualitative_engine.py), those five are instead
+            resolved with one Claude API + web-search call per Layer-1-pass
+            candidate, and actually scored.
   Layer 3 - VALUATION: can only downgrade a clean pass to Amber ("good
             business, bad price"), never upgrade a failing one.
 
 MB PUNT (A3) is a separate, deliberately simpler kill-switch framework and
 does not run through Layers 2-3 - it's inherently speculative and capped at
-Amber even on a clean pass.
+Amber even on a clean pass. It also kills on "pure story, no revenue" -
+both core inflection metrics missing at once, not just pledging/P/E.
 
 Green  = Layer 1 fully verified pass, valuation not stretched, and Layer 2
          either confirms quality (score >=5/8-equivalent) or simply has no
          numeric data to say otherwise (absence of data never blocks Green
-         - only an actual known weak/mixed score does)
+         - only an actual known weak/mixed score, or a governance red flag
+         from the qualitative resolver, does)
 Amber  = Layer 1 passes but can't be fully verified, OR Layer 2 has actual
          data showing a mid/weak score, OR valuation is stretched, OR the
          lens is MB PUNT
-Red    = a known Layer 1 filter fails, or a named auto-disqualifier trips
+Red    = a known Layer 1 filter fails, a named auto-disqualifier trips, or
+         the qualitative resolver surfaces a governance red flag
 """
 from __future__ import annotations
 
@@ -67,13 +79,50 @@ def _find(row: dict, *keyword_groups: tuple[str, ...]) -> float | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Gap 1 - sanity bounds. Screener.in's own data can disagree with itself
+# (confirmed real case: Bondada Engineering showed P/B 5.31 on one page,
+# 54.51 on another - a 10x spread). An out-of-bounds value never silently
+# drives a decision - it's demoted to Unknown plus a standing "verify" flag.
+# ---------------------------------------------------------------------------
+
+SANITY_BOUNDS: dict[str, tuple[float, float]] = {
+    "roce": (-100, 200),
+    "debt_to_equity": (0, 20),
+    "price_to_book": (0, 30),
+    "pledge_pct": (0, 100),
+    "promoter_pct": (0, 100),
+    "opm": (-200, 100),
+    "peg": (-50, 50),
+}
+
+
+def _bounded(row: dict, field_key: str, *keyword_groups: tuple[str, ...]) -> tuple[float | None, str | None]:
+    """Like _find, but rejects a value outside a sane range for that field.
+    Returns (value_or_None, flag_message_or_None) - the flag is surfaced in
+    _rag_reasons regardless of the final status, and the None value makes
+    downstream checks report Unknown rather than using bad data."""
+    value = _find(row, *keyword_groups)
+    if value is None:
+        return None, None
+    bounds = SANITY_BOUNDS.get(field_key)
+    if bounds and not (bounds[0] <= value <= bounds[1]):
+        label = field_key.replace("_", " ")
+        return None, (
+            f"⚠️ {label} = {value:g} looks implausible (outside {bounds[0]:g}-{bounds[1]:g}) "
+            "- likely a data conflict, verify on Screener.in directly before trusting this result"
+        )
+    return value, None
+
+
 _LABELS = {"green": "\U0001F7E2 Green", "amber": "\U0001F7E1 Amber", "red": "\U0001F534 Red"}
 _DOTS = {"green": "\U0001F7E2", "amber": "\U0001F7E1", "red": "\U0001F534"}
 
 
 # ---------------------------------------------------------------------------
-# Layer 1 - hard binary gate. Unknown (column not in this screen) is its own
-# state - never silently treated as a pass or a fail.
+# Layer 1 - hard binary gate. Unknown (column not in this screen, or an
+# implausible value caught by Gap 1) is its own state - never silently
+# treated as a pass or a fail.
 # ---------------------------------------------------------------------------
 
 def _hard_gt(value: float | None, threshold: float, label: str) -> tuple[str, str]:
@@ -93,29 +142,37 @@ def _hard_lt(value: float | None, threshold: float, label: str) -> tuple[str, st
 
 
 # ---------------------------------------------------------------------------
-# Layer 2 - quality score. Q4/Q5/Q7/Q8 attempt a numeric read; Q1/Q2/Q3/Q6
-# are always Unknown here (need a qualitative read this app can't do) and
-# are excluded from the denominator rather than scored as 0.
+# Layer 2 - quality score. Q4/Q5/Q7 attempt a numeric read; Q1/Q2/Q3/Q6/Q8
+# are Unknown unless a Layer 2B qualitative resolution was supplied (see
+# app/qualitative_engine.py) - either way, missing checks are excluded from
+# the denominator rather than scored as 0.
 # ---------------------------------------------------------------------------
 
 _QUALITATIVE_NOTE = (
-    "Margin-trend (Q1), PAT-growth source (Q2), moat (Q3) and notes-to-accounts (Q6) "
-    "need an annual report/MD&A/concall read - excluded from this score rather than "
-    "defaulted to a fail. Needs qualitative review before treating this as final."
+    "Margin-trend (Q1), PAT-growth source (Q2), moat (Q3), notes-to-accounts (Q6) and "
+    "concentration (Q8) need an annual report/MD&A/concall read - excluded from this score "
+    "rather than defaulted to a fail. Needs qualitative review before treating this as final "
+    "(enable ENABLE_QUALITATIVE_REVIEW + ANTHROPIC_API_KEY to have these resolved automatically)."
 )
+
+_QUAL_STATUS_POINTS = {"pass": 1.0, "partial": 0.5, "fail": 0.0}
 
 
 def _q4_cash_conversion(row: dict) -> tuple[str, float, str]:
-    ocf = _find(row, ("operating", "cash"), ("cash", "flow", "operations"))
+    # Prefer true operating cash flow; Screener.in's screen queries don't
+    # expose that as a filterable/columned field the way Free Cash Flow is,
+    # so FCF (post-capex, a stricter number) is used as the best available
+    # proxy when OCF genuinely isn't in the columns.
+    ocf = _find(row, ("operating", "cash"), ("cash", "flow", "operations"), ("free", "cash", "flow"))
     pat = _find(row, ("net", "profit"), ("profit", "after", "tax"))
     if ocf is None or not pat:
-        return "unknown", 0.0, "Q4 cash conversion (OCF/PAT): not in this screen's columns"
+        return "unknown", 0.0, "Q4 cash conversion (OCF or FCF / PAT): not in this screen's columns"
     ratio = ocf / pat
     if ratio >= 0.8:
-        return "pass", 1.0, f"Q4 cash conversion OCF/PAT {ratio:.2f} - healthy"
+        return "pass", 1.0, f"Q4 cash conversion {ratio:.2f} - healthy"
     if ratio >= 0.5:
-        return "partial", 0.5, f"Q4 cash conversion OCF/PAT {ratio:.2f} - moderate, watch it"
-    return "fail", 0.0, f"Q4 cash conversion OCF/PAT {ratio:.2f} - weak, profit not converting to cash"
+        return "partial", 0.5, f"Q4 cash conversion {ratio:.2f} - moderate, watch it"
+    return "fail", 0.0, f"Q4 cash conversion {ratio:.2f} - weak, profit not converting to cash"
 
 
 def _q5_receivables(row: dict) -> tuple[str, float, str]:
@@ -142,23 +199,45 @@ def _q7_capex_load(row: dict) -> tuple[str, float, str]:
     return "fail", 0.0, f"Q7 capex/mcap {ratio:.0%} - heavy, no confirmed funding source"
 
 
-def _q8_concentration(row: dict) -> tuple[str, float, str]:
-    # Screener.in has no numeric customer/segment-concentration field -
-    # this genuinely needs the annual report/investor presentation, always.
+def _q8_concentration_unresolved() -> tuple[str, float, str]:
+    # Without the qualitative resolver, Screener.in has no numeric
+    # customer/segment-concentration field - this genuinely always needs
+    # the annual report/investor presentation.
     return "unknown", 0.0, "Q8 customer/segment concentration: not derivable from screener data"
 
 
-def _layer2_score(row: dict) -> dict:
-    numeric = [_q4_cash_conversion(row), _q5_receivables(row), _q7_capex_load(row), _q8_concentration(row)]
-    known = [(status, pts, msg) for status, pts, msg in numeric if status != "unknown"]
-    unknowns = [msg for status, pts, msg in numeric if status == "unknown"]
-    concerns = [msg for status, pts, msg in numeric if status in ("partial", "fail")]
+def _qual_check(qualitative: dict, key: str, label: str) -> tuple[str, float, str]:
+    entry = qualitative.get(key) if qualitative else None
+    if not entry:
+        return "unknown", 0.0, f"{label}: not resolved"
+    status = str(entry.get("status", "")).strip().lower()
+    reason = entry.get("reason", "")
+    if status not in _QUAL_STATUS_POINTS:
+        return "unknown", 0.0, f"{label}: unresolved ({reason})"
+    return status, _QUAL_STATUS_POINTS[status], f"{label} - {status.capitalize()}: {reason}"
+
+
+def _layer2_score(row: dict, qualitative: dict | None = None) -> dict:
+    checks = [_q4_cash_conversion(row), _q5_receivables(row), _q7_capex_load(row)]
+    if qualitative:
+        checks += [
+            _qual_check(qualitative, "q1", "Q1 margin trend"),
+            _qual_check(qualitative, "q2", "Q2 PAT-growth source"),
+            _qual_check(qualitative, "q3", "Q3 moat"),
+            _qual_check(qualitative, "q6", "Q6 notes-to-accounts"),
+            _qual_check(qualitative, "q8", "Q8 concentration"),
+        ]
+    else:
+        checks.append(_q8_concentration_unresolved())
+
+    known = [(status, pts, msg) for status, pts, msg in checks if status != "unknown"]
+    unknowns = [msg for status, pts, msg in checks if status == "unknown"]
+    concerns = [msg for status, pts, msg in checks if status in ("partial", "fail")]
 
     if not known:
-        # No numeric Layer 2 signal at all (common - most lenses have no
-        # OCF/capex/concentration columns to read). Absence of data is not
-        # evidence of a problem: don't downgrade for it, just flag it as
-        # unscored so Layer 1 alone can still carry the stock to Green.
+        # No numeric/qualitative Layer 2 signal at all. Absence of data is
+        # not evidence of a problem: don't downgrade for it, just flag it
+        # as unscored so Layer 1 alone can still carry the stock to Green.
         return {"tier": "unscored", "concerns": concerns, "unknowns": unknowns}
 
     score = sum(pts for _, pts, _ in known)
@@ -177,36 +256,62 @@ def _layer2_score(row: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def _layer3_expensive(row: dict) -> tuple[bool, list[str]]:
-    peg = _find(row, ("peg",))
+    peg, flag = _bounded(row, "peg", ("peg",))
+    reasons = [flag] if flag else []
     if peg is not None and peg > 1:
-        return True, [f"PEG {peg:g} > 1 - price is ahead of growth (Layer 3 caps at Amber, never upgrades)"]
-    return False, []
+        reasons.append(f"PEG {peg:g} > 1 - price is ahead of growth (Layer 3 caps at Amber, never upgrades)")
+        return True, reasons
+    return False, reasons
 
 
 # ---------------------------------------------------------------------------
 # Final label composition
 # ---------------------------------------------------------------------------
 
-def _finalize_scan(
+async def _finalize_scan(
     layer1_checks: list[tuple[str, str]],
     row: dict,
     disqualifiers: list[str] | None = None,
     flags: list[str] | None = None,
 ) -> dict:
-    """Layer 1 gate -> Layer 2 score -> Layer 3 valuation, per the FINAL LABEL
-    LOGIC in the spec. A Layer 1 fail or auto-disqualifier is immediate Red;
-    otherwise Green requires a *verified* Layer 1 pass (no unknown filters)
-    plus a Layer 2 score >=5/8-equivalent plus non-expensive valuation."""
-    disqualifiers = disqualifiers or []
+    """Layer 1 gate -> Layer 2B qualitative resolution (if enabled) -> Layer 2
+    score -> Layer 3 valuation, per the FINAL LABEL LOGIC in the spec. A
+    Layer 1 fail or auto-disqualifier is immediate Red; otherwise Green
+    requires a *verified* Layer 1 pass (no unknown filters) plus a non-weak
+    Layer 2 signal (or none at all) plus non-expensive valuation."""
+    disqualifiers = list(disqualifiers or [])
     flags = list(flags or [])
     fails = [m for s, m in layer1_checks if s == "fail"]
     unknowns = [m for s, m in layer1_checks if s == "unknown"]
 
     if disqualifiers or fails:
         reasons = disqualifiers + fails
-        return {"status": "red", "label": _LABELS["red"], "dot": _DOTS["red"], "reasons": reasons}
+        return {"status": "red", "label": _LABELS["red"], "dot": _DOTS["red"], "reasons": reasons, "needs_review": False}
 
-    layer2 = _layer2_score(row)
+    qualitative = None
+    if not unknowns:
+        # Only spend the (optional, paid) Layer 2B API call on a stock
+        # that's already a genuine Layer 1 pass - keeps cost bounded to
+        # real candidates, per the spec's cost note.
+        try:
+            from app import qualitative_engine
+
+            symbol = row.get("_symbol") or row.get("Name") or ""
+            name = row.get("Name") or symbol
+            qualitative = await qualitative_engine.resolve(symbol, name)
+        except Exception:
+            qualitative = None
+
+    if qualitative and qualitative.get("governance_flag"):
+        return {
+            "status": "red",
+            "label": _LABELS["red"],
+            "dot": _DOTS["red"],
+            "reasons": [f"Governance red flag (Layer 2B qualitative check): {qualitative['governance_flag']}"],
+            "needs_review": False,
+        }
+
+    layer2 = _layer2_score(row, qualitative)
     expensive, val_reasons = _layer3_expensive(row)
 
     reasons = list(flags)
@@ -214,7 +319,8 @@ def _finalize_scan(
         reasons.append("Hard filter unverifiable (missing data): " + "; ".join(unknowns))
     reasons.extend(layer2["concerns"])
     reasons.extend(val_reasons)
-    reasons.append(_QUALITATIVE_NOTE)
+    if qualitative is None:
+        reasons.append(_QUALITATIVE_NOTE)
 
     if unknowns:
         status = "amber"
@@ -235,7 +341,17 @@ def _finalize_scan(
     if flags and status == "green":
         status = "amber"
 
-    return {"status": status, "label": _LABELS[status], "dot": _DOTS[status], "reasons": reasons}
+    return {
+        "status": status,
+        "label": _LABELS[status],
+        "dot": _DOTS[status],
+        "reasons": reasons,
+        # True whenever Q1/Q2/Q3/Q6/Q8 weren't actually resolved by the
+        # Layer 2B qualitative engine - the UI shows this as a visible
+        # inline badge, not just a hover tooltip, so a bare Green can never
+        # be mistaken for a fully-verified one.
+        "needs_review": qualitative is None,
+    }
 
 
 def _finalize_kill_switch(checks: list[tuple[str, str]], disqualifiers: list[str], cap_green_at_amber: bool) -> dict:
@@ -245,7 +361,7 @@ def _finalize_kill_switch(checks: list[tuple[str, str]], disqualifiers: list[str
     unknowns = [m for s, m in checks if s == "unknown"]
 
     if disqualifiers or fails:
-        return {"status": "red", "label": _LABELS["red"], "dot": _DOTS["red"], "reasons": disqualifiers + fails}
+        return {"status": "red", "label": _LABELS["red"], "dot": _DOTS["red"], "reasons": disqualifiers + fails, "needs_review": False}
     if unknowns:
         status = "amber"
         reasons = unknowns
@@ -255,20 +371,20 @@ def _finalize_kill_switch(checks: list[tuple[str, str]], disqualifiers: list[str
     if cap_green_at_amber and status == "green":
         status = "amber"
         reasons = ["Inherently speculative lens (MB PUNT) - capped at Amber even on a clean pass"]
-    return {"status": status, "label": _LABELS[status], "dot": _DOTS[status], "reasons": reasons}
+    return {"status": status, "label": _LABELS[status], "dot": _DOTS[status], "reasons": reasons, "needs_review": False}
 
 
 # ---------------------------------------------------------------------------
 # Per-lens Layer 1 definitions
 # ---------------------------------------------------------------------------
 
-def _mb_scan(row: dict) -> dict:
+async def _mb_scan(row: dict) -> dict:
     """A1 MB SCAN Layer 1 - the exact 7-condition hard gate from the spec,
     plus Stage 1B liquidity flag and named auto-disqualifiers."""
-    roce = _find(row, ("roce",))
-    de = _find(row, ("debt", "equity"))
-    pledge = _find(row, ("pledg",))
-    promoter = _find(row, ("promoter", "hold"))
+    roce, roce_flag = _bounded(row, "roce", ("roce",))
+    de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
+    pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
+    promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
     promoter_chg = _find(row, ("change", "promoter"))
     sales5 = _find(row, ("sales", "growth", "5"))
     profit5 = _find(row, ("profit", "growth", "5"))
@@ -296,27 +412,29 @@ def _mb_scan(row: dict) -> dict:
     if promoter is not None and promoter < 35:
         disqualifiers.append("Promoter holding < 35% - auto-disqualifier")
 
-    flags = []
+    flags = [f for f in (roce_flag, de_flag, pledge_flag, promoter_flag) if f]
     if pe is not None and pe < 1 and promoter is not None and promoter > 60:
         flags.append(
             "Stage 1B: P/E < 1 with promoter holding > 60% - illiquidity red flag, "
             "check avg daily volume vs intended position size before trading"
         )
 
-    return _finalize_scan(checks, row, disqualifiers, flags)
+    return await _finalize_scan(checks, row, disqualifiers, flags)
 
 
-def _quality_scan(row: dict) -> dict:
-    """A2 Q SCAN Layer 1 - Part 1 business-quality hard filters + valuation stretch."""
-    roce = _find(row, ("roce",))
+async def _quality_scan(row: dict) -> dict:
+    """A2 Q SCAN Layer 1 - Part 1 business-quality hard filters + valuation
+    stretch. P/E ceiling aligned to the framework's own 45 (not a loosened
+    60) per the v2 gap fix - flag zone moved down to 35-45 accordingly."""
+    roce, roce_flag = _bounded(row, "roce", ("roce",))
     roe = _find(row, ("roe",), ("return", "equity"))
-    de = _find(row, ("debt", "equity"))
-    pledge = _find(row, ("pledg",))
+    de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
+    pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
     sales5 = _find(row, ("sales", "growth", "5"))
     profit5 = _find(row, ("profit", "growth", "5"))
-    opm = _find(row, ("opm",))
+    opm, opm_flag = _bounded(row, "opm", ("opm",))
     interest_cov = _find(row, ("interest", "coverage"))
-    promoter = _find(row, ("promoter", "hold"))
+    promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
     pe = _find(row, ("price", "earning"), ("p/e",))
 
     checks = [
@@ -331,25 +449,25 @@ def _quality_scan(row: dict) -> dict:
         _hard_gt(promoter, 25, "Promoter holding %"),
     ]
     disqualifiers = []
-    flags = []
+    flags = [f for f in (roce_flag, de_flag, pledge_flag, opm_flag, promoter_flag) if f]
     if pe is not None:
-        if pe > 60:
-            disqualifiers.append("P/E > 60 - valuation stretch well beyond Q SCAN's 45 ceiling")
-        elif pe > 45:
-            flags.append(f"P/E {pe:g} is above the Q SCAN 45 ceiling - check vs own 5yr median")
+        if pe > 45:
+            disqualifiers.append("P/E > 45 - exceeds the Q SCAN ceiling per the framework spec")
+        elif pe > 35:
+            flags.append(f"P/E {pe:g} is 35-45 - check against the stock's own 5yr median before treating as Fair")
 
-    return _finalize_scan(checks, row, disqualifiers, flags)
+    return await _finalize_scan(checks, row, disqualifiers, flags)
 
 
-def _deep_value(row: dict) -> dict:
+async def _deep_value(row: dict) -> dict:
     """A4 Deep Value Layer 1 - contrarian hard filters + falling-knife flag."""
-    roce = _find(row, ("roce",))
-    de = _find(row, ("debt", "equity"))
-    promoter = _find(row, ("promoter", "hold"))
-    pledge = _find(row, ("pledg",))
+    roce, roce_flag = _bounded(row, "roce", ("roce",))
+    de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
+    promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
+    pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
     sales5 = _find(row, ("sales", "growth", "5"))
     pe = _find(row, ("price", "earning"), ("p/e",))
-    pb = _find(row, ("price", "book"))
+    pb, pb_flag = _bounded(row, "price_to_book", ("price", "book"))
     profit5 = _find(row, ("profit", "growth", "5"))
     down_from_high = _find(row, ("down", "52"))
 
@@ -364,17 +482,17 @@ def _deep_value(row: dict) -> dict:
         _hard_gt(profit5, 10, "5yr profit growth"),
         _hard_gt(down_from_high, 25, "Down from 52w high"),
     ]
-    flags = []
+    flags = [f for f in (roce_flag, de_flag, promoter_flag, pledge_flag, pb_flag) if f]
     if down_from_high is not None and down_from_high > 50:
         flags.append(
             f"Down {down_from_high:g}% from 52w high - verify this is contrarian value, "
             "not a falling knife (check the catalyst/thesis, not just the discount)"
         )
 
-    return _finalize_scan(checks, row, flags=flags)
+    return await _finalize_scan(checks, row, flags=flags)
 
 
-def _punts(row: dict) -> dict:
+async def _punts(row: dict) -> dict:
     """A3 MB PUNT - kill-switch red flags only; outside the Layer 1-3
     architecture, always capped at Amber at best."""
     pledge = _find(row, ("pledg",))
@@ -387,6 +505,11 @@ def _punts(row: dict) -> dict:
         disqualifiers.append("Pledging > 25% - MB PUNT kill-switch red flag")
     if pe is not None and pe > 100:
         disqualifiers.append("P/E > 100 - MB PUNT kill-switch red flag")
+    if sales_growth is None and profit_growth is None:
+        disqualifiers.append(
+            "No sales/profit data available at all - cannot verify a genuine earnings "
+            "inflection, high risk of a pure-narrative/no-revenue stock"
+        )
 
     checks = [
         _hard_gt(sales_growth, 40, "Quarterly sales growth"),
@@ -404,7 +527,7 @@ _LENSES = {
 }
 
 
-def evaluate(key: str, row: dict) -> dict:
+async def evaluate(key: str, row: dict) -> dict:
     """Deep-dive a single screen row for Fantastic Four lens `key`.
 
     Returns {"status": "green"|"amber"|"red", "label": "<emoji> Word",
@@ -414,8 +537,8 @@ def evaluate(key: str, row: dict) -> dict:
     """
     lens = _LENSES.get(key)
     if lens is None:
-        return {"status": "amber", "label": _LABELS["amber"], "dot": _DOTS["amber"], "reasons": ["No deep-dive rules defined for this lens"]}
+        return {"status": "amber", "label": _LABELS["amber"], "dot": _DOTS["amber"], "reasons": ["No deep-dive rules defined for this lens"], "needs_review": False}
     try:
-        return lens(row)
+        return await lens(row)
     except Exception as e:  # scraped columns are never guaranteed - never break the table over it
-        return {"status": "amber", "label": _LABELS["amber"], "dot": _DOTS["amber"], "reasons": [f"Deep-dive check errored: {e}"]}
+        return {"status": "amber", "label": _LABELS["amber"], "dot": _DOTS["amber"], "reasons": [f"Deep-dive check errored: {e}"], "needs_review": False}

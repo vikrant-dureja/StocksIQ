@@ -20,7 +20,8 @@ FANTASTIC_FOUR = {
         "query": (
             "Return on capital employed > 18 AND Return on equity > 15 AND Debt to equity < 0.75 "
             "AND Pledged percentage < 10 AND Sales growth 5years > 8 AND Profit growth 5years > 8 "
-            "AND OPM > 12 AND Interest Coverage Ratio > 4 AND Promoter holding > 25 AND Price to Earning < 45"
+            "AND OPM > 12 AND Interest Coverage Ratio > 4 AND Promoter holding > 25 AND Price to Earning < 45 "
+            "AND Debtor days < 90 AND Free cash flow last year > 0"
         ),
     },
     "punts": {
@@ -40,7 +41,7 @@ FANTASTIC_FOUR = {
             "Return on capital employed > 16 AND Debt to equity < 0.6 AND Promoter holding > 45 "
             "AND Pledged percentage < 5 AND Sales growth 5years > 10 AND Price to Earning < 18 "
             "AND Price to book value < 3 AND Profit growth 5years > 10 AND Down from 52w high > 25 "
-            "AND Market Capitalization > 500"
+            "AND Market Capitalization > 500 AND Debtor days < 90 AND Free cash flow last year > 0"
         ),
     },
 }
