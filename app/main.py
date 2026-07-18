@@ -95,9 +95,10 @@ async def super_heroes_list():
 # Caps concurrent company-page fetches (for Debt/Equity, Promoter holding,
 # 5yr growth etc - fields a screen's raw table never returns, see
 # screener_client.get_full_ratios). screener_client._get() already
-# throttles every request globally, so this is a secondary, smaller cap -
-# bumped 3->5 alongside the global throttle's own loosening.
-_RATIOS_SEMAPHORE = asyncio.Semaphore(5)
+# throttles every request globally, so this is a secondary, smaller cap.
+# Was bumped 3->5 alongside the global throttle's loosening, reverted back
+# to 3 when that loosening was reverted (see screener_client.py).
+_RATIOS_SEMAPHORE = asyncio.Semaphore(3)
 
 
 async def _fetch_extra_ratios(symbol: str | None) -> dict:

@@ -34,13 +34,14 @@ cookies: dict[str, str] = {"theme": "auto"}
 # then briefly hard-block the connection entirely (a confirmed real
 # incident, not theoretical).
 #
-# Was Semaphore(2) / 0.6s before 2026-07-18 - loosened to Semaphore(5) /
-# 0.15s per explicit user request, accepting the re-block risk in exchange
-# for speed. The 429 backoff-retry below is unchanged and remains the
-# safety net. If Screener.in starts 429ing persistently again, revert
-# these two values first.
-_REQUEST_SEMAPHORE = asyncio.Semaphore(5)
-_MIN_REQUEST_INTERVAL_SECONDS = 0.15
+# Was loosened to Semaphore(5)/0.15s on 2026-07-18 per explicit user
+# request; reverted back to these conservative values after every tab
+# started failing with ConnectError ("All connection attempts failed") -
+# a network-level block, not just a 429 - shortly after the loosened
+# throttle went live. Don't loosen this again without confirming via the
+# curl/browser diagnostic (see chat history) that it's actually safe.
+_REQUEST_SEMAPHORE = asyncio.Semaphore(2)
+_MIN_REQUEST_INTERVAL_SECONDS = 0.6
 _last_request_at = 0.0
 _throttle_lock = asyncio.Lock()
 
