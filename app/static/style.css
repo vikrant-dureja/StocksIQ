@@ -7,6 +7,7 @@
   --accent: #4f8cff;
   --good: #3ecf8e;
   --bad: #ef5a5a;
+  --warn: #e8a33d;
   --radius: 10px;
 }
 
@@ -132,6 +133,15 @@ th {
 tr:last-child td { border-bottom: none; }
 
 .results { overflow-x: auto; }
+
+.rag-cell {
+  font-weight: 600;
+  cursor: help;
+}
+
+.rag-green { color: var(--good); }
+.rag-amber { color: var(--warn); }
+.rag-red { color: var(--bad); }
 
 a.stock-link { color: var(--accent); text-decoration: none; }
 a.stock-link:hover { text-decoration: underline; }

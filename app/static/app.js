@@ -56,6 +56,13 @@ function renderStocksTable(container, stocks) {
       if (col === "Name" && stock._url) {
         const link = el("a", { class: "stock-link", href: stock._url, target: "_blank", text: stock[col] });
         cell.appendChild(link);
+      } else if (col === "RAG") {
+        cell.classList.add("rag-cell");
+        if (stock[col].includes("Green")) cell.classList.add("rag-green");
+        else if (stock[col].includes("Amber")) cell.classList.add("rag-amber");
+        else if (stock[col].includes("Red")) cell.classList.add("rag-red");
+        cell.textContent = stock[col];
+        if (stock._rag_reasons) cell.title = stock._rag_reasons;
       } else {
         cell.textContent = stock[col];
       }
