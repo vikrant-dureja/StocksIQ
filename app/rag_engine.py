@@ -469,7 +469,11 @@ async def _deep_value(row: dict) -> dict:
     pe = _find(row, ("price", "earning"), ("p/e",))
     pb, pb_flag = _bounded(row, "price_to_book", ("price", "book"))
     profit5 = _find(row, ("profit", "growth", "5"))
-    down_from_high = _find(row, ("down", "52"))
+    # Screener's default preview column is literally "Down %" (from 52w
+    # high, implied) - no "52" in the header text itself, confirmed from a
+    # live sample. Keep the "52" group as a fallback in case a differently
+    # labeled column ever shows up (e.g. a saved-screen custom column).
+    down_from_high = _find(row, ("down",), ("down", "52"))
 
     checks = [
         _hard_gt(roce, 16, "ROCE"),

@@ -2,12 +2,39 @@
 
 This documents **exactly** what `app/rag_engine.py` does, field by field, so you can trace
 any live result back to a specific line of logic. v2 incorporates the 5 gap fixes from the
-"RAG_SCORING_LOGIC — GAP FIXES (v2)" review. If a result still looks wrong after reading
-this, the fix is almost always one of:
+"RAG_SCORING_LOGIC — GAP FIXES (v2)" review. v2.1 fixes the actual root cause of the
+persistent "everything is Amber" symptom (see below). If a result still looks wrong after
+reading this, the fix is almost always one of:
 
 1. A column-header keyword match in `_find()` doesn't match what Screener.in actually
    named that column (see "How to verify against a real result" at the bottom).
 2. A query in `app/fantastic_four.py` doesn't include a field this doc says is needed.
+3. A field genuinely isn't available anywhere yet (see "Known, deliberate limitations").
+
+## v2.1 — the real root cause of "always Amber" (fixed)
+
+A live sample confirmed Screener.in's `screen/raw/` endpoint returns a **fixed default
+column set** — S.No, Name, CMP, P/E, Mar Cap, Div Yld, NP Qtr, Qtr Profit Var, Sales Qtr, Qtr
+Sales Var, ROCE, ROE 3Yr, 1Yr return, Down, 3Yrs return, Sales Var 3Yrs, Profit Var 3Yrs, 200
+DMA, Free Cash Flow, FCF Prev Ann — **regardless of what's in the query**. It does NOT add a
+column per filtered metric, which was the original (wrong) assumption this whole engine was
+built on. So Debt/Equity, Promoter holding %, Pledging %, Change in promoter holding, and 5yr
+sales/profit growth were never in the data at all, for any lens, ever — not a keyword-match
+bug, a data-availability one.
+
+**Fix:** `screener_client.get_full_ratios(symbol)` fetches each result row's company page
+directly and scrapes the fields the preview table omits — the "Compounded Sales/Profit
+Growth" boxes (5yr row), and the shareholding-pattern table's latest-quarter Promoter
+holding/pledge/change. `main.py._attach_rag` calls this (capped at 5 concurrent requests) and
+merges it into the row before scoring. **Debt/Equity remains an open gap** — Screener doesn't
+expose it as a simple scrapeable field, and guessing at a balance-sheet-derived calculation
+without being able to verify it against live data (this environment can't reach
+screener.in) risked a wrong number silently driving a decision, which is worse than an
+honest Unknown. It stays Unknown until this can be built and verified properly.
+
+Also fixed in this pass: `deep_value`'s "Down from 52w high" check looked for a header
+containing both "down" and "52" - but the real column is literally `"Down %"`, no "52" in
+it. Broadened the keyword match.
 
 ## Decision tree (current code, top to bottom)
 
@@ -32,7 +59,7 @@ negative signal — that was the exact bug that made everything cap at Amber pre
 
 Every result also carries a `needs_review` flag: **True** whenever Q1/Q2/Q3/Q6/Q8 weren't
 actually resolved (i.e. the Layer 2B qualitative engine is off, or wasn't reached). The UI
-shows this as a visible inline 🔍 badge next to the RAG dot — not hover-only — so a Green
+shows this as a visible inline "(review)" badge next to the RAG dot — not hover-only — so a Green
 can never be mistaken for a fully-verified one at a glance.
 
 ---
@@ -207,25 +234,41 @@ app doesn't scrape.)
 
 ## Known, deliberate limitations (not bugs)
 
-- Q7 (capex vs market cap) has no query field anywhere yet — always Unknown regardless of
-  Layer 2B. Would need a "Capital expenditure last year" (or similar) filter added to all
-  four queries to unblock, same pattern as the Gap 2 fix for Q4/Q5.
+- **Debt/Equity is always Unknown** (see v2.1 above) — Screener doesn't expose it as a
+  simple scrapeable field, and this app doesn't attempt a balance-sheet-derived calculation
+  without a way to verify it against live data. Every mb_scan/quality_scan/deep_value result
+  will therefore show at least one "Hard filter unverifiable" reason for Debt/Equity until
+  this is built and verified.
+- Q7 (capex vs market cap) has no query field or company-page scrape anywhere yet — always
+  Unknown regardless of Layer 2B.
 - Without Layer 2B enabled, Q1/Q2/Q3/Q6/Q8 are always Unknown — the `needs_review` badge is
   therefore always shown unless you opt into the LLM resolver.
 - MB Punt is always capped at Amber at best, by design.
 - Any single stock can only reach Green through Layer 1 + (optionally) Layer 2/3 — it can
   never be upgraded past what Layer 1 allows.
+- `get_full_ratios()`'s company-page scrape (Compounded Growth boxes, shareholding pattern)
+  is best-effort and not verified against a live page from this environment (screener.in is
+  blocked here) — if a result's Sales/Profit growth or Promoter holding still shows
+  "unverifiable" after v2.1, that scrape is the next thing to check (see below).
 
 ## How to verify against a real result
 
 1. Hit `/api/fantastic-four/mb_scan?refresh=true` (or any lens) on the running app.
 2. Pick one stock row and list its actual column keys (everything not starting with `_`).
-3. For each Layer 1 field in the tables above, check the exact header text Screener.in
-   used and confirm it contains the keyword group listed. If a real header doesn't contain
-   the expected keywords, that's a live bug to report.
+   Debt/Equity aside, most fields should now resolve via `get_full_ratios()`'s company-page
+   scrape (Promoter holding, Pledged percentage, Change in promoter holding, Sales/Profit
+   growth 5Years) rather than being in the screen's own preview columns at all.
+3. For each Layer 1 field in the tables above, check the exact header text and confirm it
+   contains the keyword group listed. If a real header doesn't contain the expected
+   keywords, that's a live bug to report.
 4. Cross-check the row's `_rag_reasons` field (the hover tooltip text) against the
    thresholds above — every fail/disqualifier/flag should trace to a specific line in this
-   doc. `_needs_qual_review` (true/false) explains the inline 🔍 badge.
+   doc. `_needs_qual_review` (true/false) explains the inline "(review)" badge.
 5. If a value looks suspiciously large/negative/off, check whether it tripped a Gap 1
    sanity bound (message starts with `⚠️`) — that's working as intended, not a bug; the
    real fix there is to verify the number directly on Screener.in.
+6. If Sales growth/Profit growth/Promoter holding still show "not in this screen's columns"
+   after v2.1, the company-page scrape in `get_full_ratios()` likely doesn't match that
+   company's actual page structure (e.g. a different heading wording, or a shareholding
+   table with a different id) — paste the company page's relevant HTML section so the
+   selectors can be corrected against real markup instead of guessed.

@@ -40,7 +40,7 @@ stretch, or MB Punt (inherently speculative, always capped at Amber at best). �
 known Layer 1 failure or auto-disqualifier.
 
 Hover a RAG dot to see the specific reasons. Whenever the qualitative Layer 2 checks weren't
-actually resolved (i.e. the optional LLM review above is off), a 🔍 badge shows **inline next
+actually resolved (i.e. the optional LLM review above is off), a "(review)" badge shows **inline next
 to the dot** — not hover-only — so a Green never looks fully verified when it isn't. Values
 prone to Screener.in data drift (P/B, ROCE, D/E, promoter %, pledging %, OPM, PEG) are also
 sanity-bounds-checked; an implausible value shows a ⚠️ "verify on Screener.in directly" flag

@@ -67,13 +67,36 @@ async def fantastic_four_list():
     }
 
 
+# Caps concurrent company-page fetches (for Debt/Equity, Promoter holding,
+# 5yr growth etc - fields a screen's raw table never returns, see
+# screener_client.get_full_ratios) so a large result set doesn't hammer
+# Screener.in with dozens of simultaneous requests.
+_RATIOS_SEMAPHORE = asyncio.Semaphore(5)
+
+
+async def _fetch_extra_ratios(symbol: str | None) -> dict:
+    if not symbol:
+        return {}
+    async with _RATIOS_SEMAPHORE:
+        try:
+            return await sc.get_full_ratios(symbol)
+        except Exception:
+            logging.warning("Could not fetch extra ratios for %s", symbol, exc_info=True)
+            return {}
+
+
 async def _attach_rag(key: str, stock: dict) -> dict:
     """Deep-dive one row against its lens's framework rules (see rag_engine.py)
-    and surface the verdict as the row's first column, RAG-style. Async
-    because a Layer-1-passing row may trigger an optional Layer 2B
-    qualitative API call (see app/qualitative_engine.py)."""
-    verdict = await rag_engine.evaluate(key, stock)
-    row = {"RAG": verdict["dot"], **stock}
+    and surface the verdict as the row's first column, RAG-style. Enriches
+    the row with company-page-only fields first (Debt/Equity, Promoter
+    holding %, 5yr growth - never present in a screen's raw table, see
+    screener_client.get_full_ratios), then evaluates. Async throughout
+    because both that fetch and an optional Layer 2B qualitative API call
+    (see app/qualitative_engine.py) are I/O."""
+    extra = await _fetch_extra_ratios(stock.get("_symbol"))
+    full_row = {**stock, **extra}
+    verdict = await rag_engine.evaluate(key, full_row)
+    row = {"RAG": verdict["dot"], **full_row}
     row["_rag_status"] = verdict["status"]
     row["_rag_reasons"] = f"{verdict['label']} - " + " | ".join(verdict["reasons"])
     row["_needs_qual_review"] = verdict.get("needs_review", False)

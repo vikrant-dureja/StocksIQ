@@ -193,6 +193,94 @@ async def get_screens_page(page: int | None = None) -> list[dict[str, str]]:
     ]
 
 
+async def get_full_ratios(symbol: str) -> dict[str, str]:
+    """Extra per-stock fields a screen's raw/preview table never includes -
+    it only ever returns a fixed default column set (S.No, Name, CMP, P/E,
+    Mar Cap, Div Yld, NP Qtr, Qtr Profit Var, Sales Qtr, Qtr Sales Var,
+    ROCE, ROE 3Yr, 1Yr return, Down, 3Yrs return, Sales Var 3Yrs, Profit
+    Var 3Yrs, 200 DMA, Free Cash Flow, FCF Prev Ann) regardless of what's in
+    the query. So Debt/Equity, Promoter holding %, Pledging %, and 5yr
+    sales/profit growth - needed for the RAG deep-dive's Layer 1 hard
+    filters - have to come from the company page itself instead.
+
+    Best-effort: Screener's page structure isn't guaranteed stable and this
+    isn't covered by an integration test against live data (this
+    environment can't reach screener.in) - a section that can't be found
+    is simply omitted, never guessed. Callers already treat a missing
+    field as Unknown, not a failure, so a partial result here is safe.
+    """
+    ratios: dict[str, str] = {}
+    try:
+        response = await _get(f"company/{symbol}/consolidated/")
+    except Exception:
+        return ratios
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    # Top-ratios widget - same one get_quick_ratios uses, gives an annual
+    # (not 3yr-averaged) ROCE/ROE reading plus whatever else Screener
+    # surfaces there for this company (varies - e.g. "Debt" shows up here
+    # for some debt-heavy sectors).
+    top_ratios_ul = soup.find("ul", id="top-ratios")
+    if top_ratios_ul:
+        for li in top_ratios_ul.find_all("li"):
+            name_el = li.find("span", class_="name")
+            value_el = li.find("span", class_="number")
+            if name_el and value_el:
+                ratios[_clean(name_el.get_text())] = _clean(value_el.get_text())
+
+    # "Compounded Sales Growth" / "Compounded Profit Growth" boxes: each is
+    # a small table preceded by a heading with that text, with rows like
+    # "5 Years:" / value.
+    for heading_text, out_key in (
+        ("compounded sales growth", "Sales growth 5Years"),
+        ("compounded profit growth", "Profit growth 5Years"),
+    ):
+        try:
+            heading = soup.find(
+                lambda tag: tag.name in ("h3", "h4", "th")
+                and heading_text in _clean(tag.get_text()).lower()
+            )
+            table = heading.find_next("table") if heading else None
+            if not table:
+                continue
+            for tr in table.find_all("tr"):
+                cells = tr.find_all("td")
+                if len(cells) == 2 and "5 years" in _clean(cells[0].get_text()).lower():
+                    ratios[out_key] = _clean(cells[1].get_text())
+                    break
+        except Exception:
+            continue
+
+    # Shareholding pattern: latest-quarter Promoters row, plus its
+    # preceding quarter (to compute the change) and a pledge % if Screener
+    # shows one alongside it.
+    try:
+        shp_table = soup.find(id=re.compile("quarterly-shp|shareholding", re.I))
+        if shp_table:
+            for tr in shp_table.find_all("tr"):
+                cells = tr.find_all("td")
+                if len(cells) < 2 or "promoter" not in _clean(cells[0].get_text()).lower():
+                    continue
+                values = [_clean(c.get_text()) for c in cells[1:]]
+                if values:
+                    ratios["Promoter holding"] = values[-1]
+                if len(values) >= 2:
+                    try:
+                        latest_n = float(values[-1].replace("%", "").strip())
+                        prev_n = float(values[-2].replace("%", "").strip())
+                        ratios["Change in promoter holding"] = f"{latest_n - prev_n:.2f}"
+                    except ValueError:
+                        pass
+                pledge_el = cells[0].find(class_=re.compile("sub|pledge", re.I))
+                if pledge_el:
+                    ratios["Pledged percentage"] = _clean(pledge_el.get_text())
+                break
+    except Exception:
+        pass
+
+    return ratios
+
+
 async def get_quick_ratios(symbol: str) -> dict[str, Any]:
     """Company-page 'top ratios' widget: Market Cap, P/E, ROCE, ROE, etc."""
     warehouse_id, company_id = await get_warehouse_and_company_id(symbol)
