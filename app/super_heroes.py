@@ -1,6 +1,6 @@
-"""Vikrant's Fantastic Four - the four standing Screener.in queries."""
+"""Vikrant's Super Heroes - the standing Screener.in queries."""
 
-FANTASTIC_FOUR = {
+SUPER_HEROES = {
     "mb_scan": {
         "label": "MB Scan (Multibagger)",
         "description": "Small companies that can 3-5x in 5-7 years. Rejects big/expensive.",
@@ -42,6 +42,16 @@ FANTASTIC_FOUR = {
             "AND Pledged percentage < 5 AND Sales growth 5years > 10 AND Price to Earning < 18 "
             "AND Price to book value < 3 AND Profit growth 5years > 10 AND Down from 52w high > 25 "
             "AND Market Capitalization > 500 AND Debtor days < 90 AND Free cash flow last year > 0"
+        ),
+    },
+    "legacy_scan": {
+        "label": "Legacy Scan",
+        "description": "Already-proven 10-25yr compounders, checked for continued safety.",
+        "query": (
+            "Return on capital employed > 15 AND Return on equity > 15 "
+            "AND Debt to equity < 0.5 AND Promoter holding > 30 AND Pledged percentage < 5 "
+            "AND Sales growth 10Years > 12 AND Profit growth 10Years > 12 "
+            "AND Dividend Payout Ratio > 15 AND Market Capitalization > 10000"
         ),
     },
 }

@@ -2,10 +2,10 @@
 
 A small FastAPI + vanilla-JS site over Screener.in for:
 
-- **Vikrant's Fantastic Four** — four standing screens (MB Scan, Quality Scan, Punts, Deep Value) as live, refreshable result tables, each row deep-dived and tagged with a 🟢/🟡/🔴 **RAG dot**.
-- **Strong Picks** — a fifth tab aggregating every stock that came out Green in one or more of the other four screens, tagged with which screen(s) it's coming from.
+- **Vikrant's Super Heroes** — five standing screens (MB Scan, Quality Scan, Punts, Deep Value, Legacy Scan) as live, refreshable result tables, each row deep-dived and tagged with a 🟢/🟡/🔴 **RAG dot**.
+- **Strong Picks** — a sixth tab aggregating every stock that came out Green in one or more of the other five screens, tagged with which screen(s) it's coming from.
 - **Community Screens** — Screener.in's own pre-made screens, listed by name/link.
-- **Stock Lookup** — enter any symbol, see its quick ratios and whether it currently passes each Fantastic Four screen's hard filters.
+- **Stock Lookup** — enter any symbol, see its quick ratios and whether it currently passes each Super Heroes screen's hard filters.
 - **Verify** — every panel has a Verify button that saves its currently loaded data as a
   timestamped `.json` file to your local Downloads folder (no server round-trip - it's a
   client-side export of exactly what's on screen), for manual audit or record-keeping.
@@ -18,7 +18,7 @@ rebrand palette, not a pixel-for-pixel copy of airindia.com.
 
 ## RAG status (deep-dive)
 
-Every row returned by a Fantastic Four screen is deep-dived by `app/rag_engine.py`, which
+Every row returned by a Super Heroes screen is deep-dived by `app/rag_engine.py`, which
 implements the **IND SCAN 3-layer scoring spec** (July 2026) rather than one flat hard-AND
 filter:
 
@@ -83,7 +83,9 @@ Open http://localhost:8000
 
 ## Notes
 
-- Results are cached in-memory per screen for 1 hour (`?refresh=true` on the fantastic-four/
+- Results are cached in-memory per screen for 1 hour (`?refresh=true` on the super-heroes/
   community-screens endpoints forces a re-fetch) to avoid hammering Screener.in on every tab click.
+  Company-page enrichment (Debt/Equity, promoter %, growth) is cached per-symbol for 24 hours
+  separately, so the same stock isn't re-scraped across lenses or repeat visits.
 - This reuses the login/scraping approach from the [screener-mcp](https://github.com/vikrant-dureja/screener-mcp)
   project's `server.py`, adapted for a plain HTTP backend instead of MCP tool calls.

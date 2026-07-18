@@ -9,7 +9,7 @@ is almost always one of:
 
 1. A column-header keyword match in `_find()` doesn't match what Screener.in actually
    named that column (see "How to verify against a real result" at the bottom).
-2. A query in `app/fantastic_four.py` doesn't include a field this doc says is needed.
+2. A query in `app/super_heroes.py` doesn't include a field this doc says is needed.
 3. A field genuinely isn't available anywhere yet (see "Known, deliberate limitations").
 
 ## v2.1 — the real root cause of "always Amber" (fixed)
@@ -48,7 +48,7 @@ Two-part fix:
 - **Trust the query filter first — generalized to every Layer 1 field, not just pledging.**
   Every hard-filter field in every lens is, by construction, already guaranteed by that
   lens's own screener query (the queries were built FROM these exact thresholds - see
-  `fantastic_four.py`). `_query_confirms(lens_key, field_keyword, op, threshold)` parses the
+  `super_heroes.py`). `_query_confirms(lens_key, field_keyword, op, threshold)` parses the
   lens's query string into `(field, operator, value)` clauses and checks whether one already
   guarantees at least as strict a bound as ours. Every `_hard_gt`/`_hard_lt` call across
   `mb_scan`/`quality_scan`/`deep_value` now passes `query_confirmed=` this check. This
@@ -67,9 +67,36 @@ Two-part fix:
 Also fixed in this pass: `deep_value`'s "Down from 52w high" check looked for a header
 containing both "down" and "52" - but the real column is literally `"Down %"`, no "52" in
 it. Broadened the keyword match. And a request-storm bug where the company-page enrichment,
-combined with loading all four screens plus Strong Picks, fired dozens of concurrent
-requests at Screener.in in a few seconds - now throttled to 2 concurrent requests globally
-with a minimum interval and automatic 429 backoff-retry (see `screener_client._get()`).
+combined with loading all screens plus Strong Picks, fired dozens of concurrent
+requests at Screener.in in a few seconds - throttled globally with a minimum interval and
+automatic 429 backoff-retry (see `screener_client._get()`).
+
+## v2.4 — renamed to Vikrant's Super Heroes, added Legacy Scan, performance pass
+
+- Renamed throughout: `app/fantastic_four.py` → `app/super_heroes.py`, `FANTASTIC_FOUR` →
+  `SUPER_HEROES`, `/api/fantastic-four` → `/api/super-heroes`. Pure rename, no scoring change.
+- Added a 5th lens, **`legacy_scan`** ("Legacy Scan") - verifies already-proven 10-25yr
+  compounders that are still safe to hold long-term, as opposed to `mb_scan`'s forward
+  speculation on small, undiscovered names. Implements only the framework's Layer-1-equivalent
+  numeric hard gate (ROCE>15, ROE>15, D/E<0.5, Promoter>30, Pledge<5, 10yr sales/profit
+  growth>12, Dividend payout>15, Mcap>10,000 Cr); the framework's qualitative Parts 2-3
+  (CAGR-consistency across multi-year windows, capital-allocation/split-bonus history, crisis
+  survival, succession, moat trajectory) route through the same Layer 2/2B machinery as every
+  other lens's non-numeric checks - no bespoke code. `legacy_scan` is automatically included in
+  Strong Picks (`_strong_picks_results` iterates the lens dict generically).
+- Note: 10yr sales/profit growth and Dividend Payout Ratio aren't scraped by
+  `get_full_ratios()` (which only pulls the 5yr growth row) - these three checks resolve via
+  the query-trust fallback (`query_confirmed`) rather than a real per-stock value, same as
+  `quality_scan`'s OPM/Interest Coverage do today.
+- Performance: `get_full_ratios()` now caches per-symbol for 24h (`screener_client.py`) - the
+  same stock's company page was being re-scraped from scratch every time it appeared in *any*
+  lens's results, including duplicate fetches across lenses within one Strong Picks pull.
+  Startup login is now fire-and-forget rather than blocking FastAPI from serving traffic. The
+  frontend prefetches the remaining lenses one at a time (staggered, not concurrent) after the
+  first tab loads, so switching tabs usually hits an already-warm cache. The global request
+  throttle was loosened (`Semaphore(2)`→`(5)`, 0.6s→0.15s minimum interval) per explicit user
+  request, accepting the re-block risk in exchange for speed - the 429 backoff-retry safety net
+  is unchanged.
 
 ## Decision tree (current code, top to bottom)
 
@@ -190,6 +217,29 @@ the source, so this code check mainly guards against stale cache / future query 
 **Flag** (not a fail): down-from-high > 50% — "verify this is contrarian value, not a
 falling knife."
 
+### `legacy_scan` (Legacy Scan)
+
+| Field | Keywords | Threshold |
+|---|---|---|
+| ROCE (bounded) | `roce` | > 15 |
+| ROE | `roe`, or `return`+`equity` | > 15 |
+| Debt/Equity (bounded) | `debt`+`equity` | < 0.5 |
+| Promoter holding % (bounded) | `promoter`+`hold` | > 30 |
+| Pledging % (bounded) | `pledg` | < 5 |
+| 10yr sales growth | `sales`+`growth`+`10` | > 12 |
+| 10yr profit growth | `profit`+`growth`+`10` | > 12 |
+| Dividend payout ratio | `dividend`+`payout` | > 15 |
+| Market cap | `market`+`cap` | > 10,000 |
+
+No lens-specific auto-disqualifiers or flags beyond the standard Gap 1 sanity-bound flags.
+10yr sales/profit growth and dividend payout aren't scraped by `get_full_ratios()` (only the
+5yr growth row is pulled) - these three resolve via query-trust (`_query_confirms`) rather
+than a real per-stock value, same as `quality_scan`'s OPM/Interest Coverage. The framework's
+qualitative Parts 2-3 (CAGR-consistency windows, capital-allocation/split-bonus history,
+crisis survival, succession, moat trajectory) are not implemented as bespoke checks - they
+route through the standard Layer 2/2B "needs qualitative review" machinery like every other
+lens's Q1/Q2/Q3/Q6/Q8.
+
 ### `punts` (MB Punt) — separate, simpler framework, no Layer 2/3
 
 Kill-switches only, outside the Layer 1-3 architecture:
@@ -287,7 +337,7 @@ app doesn't scrape.)
 
 ## How to verify against a real result
 
-1. Hit `/api/fantastic-four/mb_scan?refresh=true` (or any lens) on the running app.
+1. Hit `/api/super-heroes/mb_scan?refresh=true` (or any lens) on the running app.
 2. Pick one stock row and list its actual column keys (everything not starting with `_`).
    Debt/Equity aside, most fields should now resolve via `get_full_ratios()`'s company-page
    scrape (Promoter holding, Pledged percentage, Change in promoter holding, Sales/Profit

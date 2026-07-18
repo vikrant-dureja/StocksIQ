@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import rag_engine
 from app import screener_client as sc
-from app.fantastic_four import FANTASTIC_FOUR
+from app.super_heroes import SUPER_HEROES
 
 load_dotenv()
 
@@ -58,10 +58,18 @@ async def _cached(key: str, fetch):
 @app.on_event("startup")
 async def startup():
     if SCREENER_USERNAME and SCREENER_PASSWORD:
-        try:
-            await sc.login_with_credentials(SCREENER_USERNAME, SCREENER_PASSWORD)
-        except Exception:
-            logging.exception("Screener.in login failed at startup - will retry lazily on first request")
+
+        async def _login():
+            try:
+                await sc.login_with_credentials(SCREENER_USERNAME, SCREENER_PASSWORD)
+            except Exception:
+                logging.exception("Screener.in login failed at startup - will retry lazily on first request")
+
+        # Fire-and-forget rather than awaited: two sequential HTTP round-trips
+        # to Screener.in shouldn't block FastAPI from accepting traffic (e.g.
+        # /api/health) on cold start. _ensure_login() below is the safety net
+        # if the first real request arrives before this finishes.
+        asyncio.create_task(_login())
     else:
         logging.warning("SCREENER_USERNAME/SCREENER_PASSWORD not set - running unauthenticated")
 
@@ -76,19 +84,20 @@ async def health():
     return {"status": "ok", "logged_in": sc.is_logged_in()}
 
 
-@app.get("/api/fantastic-four")
-async def fantastic_four_list():
+@app.get("/api/super-heroes")
+async def super_heroes_list():
     return {
         key: {"label": v["label"], "description": v["description"]}
-        for key, v in FANTASTIC_FOUR.items()
+        for key, v in SUPER_HEROES.items()
     }
 
 
 # Caps concurrent company-page fetches (for Debt/Equity, Promoter holding,
 # 5yr growth etc - fields a screen's raw table never returns, see
 # screener_client.get_full_ratios). screener_client._get() already
-# throttles every request globally, so this is a secondary, smaller cap.
-_RATIOS_SEMAPHORE = asyncio.Semaphore(3)
+# throttles every request globally, so this is a secondary, smaller cap -
+# bumped 3->5 alongside the global throttle's own loosening.
+_RATIOS_SEMAPHORE = asyncio.Semaphore(5)
 
 
 async def _fetch_extra_ratios(symbol: str | None) -> dict:
@@ -121,34 +130,34 @@ async def _attach_rag(key: str, stock: dict) -> dict:
 
 
 async def _get_screen_results(key: str, refresh: bool = False) -> dict:
-    """{summary, stocks} for a Fantastic Four screen, cached under one key
+    """{summary, stocks} for a Super Heroes screen, cached under one key
     shared by every caller so results (and their shape) stay consistent.
     Each stock row carries a deep-dived RAG verdict for this lens."""
     if refresh:
-        _CACHE.pop(f"ff:{key}", None)
-    screen = FANTASTIC_FOUR[key]
+        _CACHE.pop(f"sh:{key}", None)
+    screen = SUPER_HEROES[key]
 
     async def fetch():
         result = await sc.screen_stocks_all_pages(screen["query"])
         result["stocks"] = await asyncio.gather(*(_attach_rag(key, stock) for stock in result["stocks"]))
         return result
 
-    return await _cached(f"ff:{key}", fetch)
+    return await _cached(f"sh:{key}", fetch)
 
 
 STRONG_PICKS_KEY = "strong_picks"
 
 
 async def _strong_picks_results(refresh: bool = False) -> dict:
-    """Stocks that are Green in one or more Fantastic Four screens, each
+    """Stocks that are Green in one or more Super Heroes screens, each
     tagged with which screen(s) it came from. Not its own screener query -
-    just an aggregation over the other four's already-deep-dived results."""
+    just an aggregation over the others' already-deep-dived results."""
     all_results = await asyncio.gather(
-        *(_get_screen_results(key, refresh=refresh) for key in FANTASTIC_FOUR)
+        *(_get_screen_results(key, refresh=refresh) for key in SUPER_HEROES)
     )
     picks: dict[str, dict] = {}
-    for key, result in zip(FANTASTIC_FOUR, all_results):
-        label = FANTASTIC_FOUR[key]["label"]
+    for key, result in zip(SUPER_HEROES, all_results):
+        label = SUPER_HEROES[key]["label"]
         for stock in result["stocks"]:
             if stock.get("_rag_status") != "green":
                 continue
@@ -160,12 +169,12 @@ async def _strong_picks_results(refresh: bool = False) -> dict:
                 row["Source"] = label
                 picks[symbol] = row
     stocks = list(picks.values())
-    return {"summary": f"{len(stocks)} stock(s) Green across the Fantastic Four", "stocks": stocks}
+    return {"summary": f"{len(stocks)} stock(s) Green across Vikrant's Super Heroes", "stocks": stocks}
 
 
-@app.get("/api/fantastic-four/{key}")
-async def fantastic_four_results(key: str, refresh: bool = False):
-    if key != STRONG_PICKS_KEY and key not in FANTASTIC_FOUR:
+@app.get("/api/super-heroes/{key}")
+async def super_heroes_results(key: str, refresh: bool = False):
+    if key != STRONG_PICKS_KEY and key not in SUPER_HEROES:
         raise HTTPException(404, f"Unknown screen: {key}")
     await _ensure_login()
     try:
@@ -173,10 +182,10 @@ async def fantastic_four_results(key: str, refresh: bool = False):
             result = await _strong_picks_results(refresh=refresh)
             return {
                 "label": "Strong Picks",
-                "description": "Stocks currently Green across one or more of the Fantastic Four screens.",
+                "description": "Stocks currently Green across one or more of Vikrant's Super Heroes screens.",
                 **result,
             }
-        screen = FANTASTIC_FOUR[key]
+        screen = SUPER_HEROES[key]
         result = await _get_screen_results(key, refresh=refresh)
         return {"label": screen["label"], "description": screen["description"], **result}
     except Exception as e:
@@ -211,7 +220,7 @@ async def custom_screen(query: str, sort: str = "", order: str = "desc", page: O
 @app.get("/api/stock/{symbol}")
 async def stock_lookup(symbol: str):
     """Quick ratios for a stock, plus a quantitative pre-screen against
-    each of Vikrant's Fantastic Four (membership in that screen's live
+    each of Vikrant's Super Heroes (membership in that screen's live
     result set - not a re-implementation of the filter math)."""
     await _ensure_login()
     symbol = symbol.strip().upper()
@@ -226,15 +235,15 @@ async def stock_lookup(symbol: str):
         passed = any(s.get("_symbol") == symbol for s in result["stocks"])
         return key, passed
 
-    checks = await asyncio.gather(*(check(key) for key in FANTASTIC_FOUR))
+    checks = await asyncio.gather(*(check(key) for key in SUPER_HEROES))
     verdicts = {
-        key: {"label": FANTASTIC_FOUR[key]["label"], "passes_hard_filters": passed}
+        key: {"label": SUPER_HEROES[key]["label"], "passes_hard_filters": passed}
         for key, passed in checks
     }
 
     return {
         **quick_ratios,
-        "fantastic_four_verdicts": verdicts,
+        "super_heroes_verdicts": verdicts,
         "note": (
             "Quantitative pre-screen only - hard-filter pass/fail against each "
             "screen's live Screener.in results. Qualitative checks (moat, annual "

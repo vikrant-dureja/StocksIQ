@@ -100,40 +100,59 @@ function renderStocksTable(container, stocks) {
   container.appendChild(table);
 }
 
-// --- Fantastic Four ------------------------------------------------------
+// --- Super Heroes ------------------------------------------------------
 
-let ffActiveKey = null;
-let ffCurrentData = null;
+let shActiveKey = null;
+let shCurrentData = null;
 
-async function initFantasticFour() {
-  const tabsEl = $("#ff-tabs");
-  const list = await api("/api/fantastic-four");
+async function initSuperHeroes() {
+  const tabsEl = $("#sh-tabs");
+  const list = await api("/api/super-heroes");
   const keys = Object.keys(list);
   for (const key of keys) {
     const btn = el("button", { text: list[key].label, "data-key": key });
-    btn.addEventListener("click", () => loadFantasticFour(key));
+    btn.addEventListener("click", () => loadSuperHeroes(key));
     tabsEl.appendChild(btn);
   }
   const strongBtn = el("button", { text: "⭐ Strong Picks", "data-key": "strong_picks" });
-  strongBtn.addEventListener("click", () => loadFantasticFour("strong_picks"));
+  strongBtn.addEventListener("click", () => loadSuperHeroes("strong_picks"));
   tabsEl.appendChild(strongBtn);
-  wireVerifyButton("ff-verify-btn", () => ffCurrentData, () => `stocksiq-${ffActiveKey || "screen"}`);
-  if (keys.length) loadFantasticFour(keys[0]);
+  wireVerifyButton("sh-verify-btn", () => shCurrentData, () => `stocksiq-${shActiveKey || "screen"}`);
+  if (keys.length) {
+    await loadSuperHeroes(keys[0]);
+    prefetchRemaining(keys.slice(1));
+  }
 }
 
-async function loadFantasticFour(key) {
-  ffActiveKey = key;
-  ffCurrentData = null;
-  $$("#ff-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.key === key));
-  const summaryEl = $("#ff-summary");
-  const resultsEl = $("#ff-results");
-  const verifyBtn = $("#ff-verify-btn");
+// Warms the server-side cache for the other lenses one at a time (never
+// all at once - that reproduces Strong Picks' cold-click worst case,
+// where every lens competes for the same request throttle simultaneously)
+// while the user is still reading the first tab, so switching tabs later
+// usually hits an already-warm cache instead of a fresh multi-second scrape.
+async function prefetchRemaining(keys) {
+  for (const key of keys) {
+    try {
+      await api(`/api/super-heroes/${key}`);
+    } catch {
+      // Silent - this is a background warm-up, not a user-visible action;
+      // a real click on that tab will surface any actual error normally.
+    }
+  }
+}
+
+async function loadSuperHeroes(key) {
+  shActiveKey = key;
+  shCurrentData = null;
+  $$("#sh-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.key === key));
+  const summaryEl = $("#sh-summary");
+  const resultsEl = $("#sh-results");
+  const verifyBtn = $("#sh-verify-btn");
   verifyBtn.disabled = true;
   summaryEl.textContent = "";
   resultsEl.innerHTML = '<p class="loading">Loading…</p>';
   try {
-    const data = await api(`/api/fantastic-four/${key}`);
-    ffCurrentData = data;
+    const data = await api(`/api/super-heroes/${key}`);
+    shCurrentData = data;
     summaryEl.textContent = `${data.description} — ${data.summary}`;
     renderStocksTable(resultsEl, data.stocks);
     verifyBtn.disabled = false;
@@ -212,9 +231,9 @@ function renderLookupResult(container, data) {
   }
   container.appendChild(ratioGrid);
 
-  container.appendChild(el("h3", { text: "Vikrant's Fantastic Four — hard-filter pre-screen" }));
+  container.appendChild(el("h3", { text: "Vikrant's Super Heroes — hard-filter pre-screen" }));
   const verdictGrid = el("div", { class: "verdict-grid" });
-  for (const [, v] of Object.entries(data.fantastic_four_verdicts)) {
+  for (const [, v] of Object.entries(data.super_heroes_verdicts)) {
     verdictGrid.appendChild(
       el("div", { class: `verdict-card ${v.passes_hard_filters ? "pass" : "fail"}` }, [
         el("div", { text: v.label }),
@@ -227,5 +246,5 @@ function renderLookupResult(container, data) {
   container.appendChild(el("p", { class: "hint", text: data.note }));
 }
 
-initFantasticFour();
+initSuperHeroes();
 initCommunityScreens();

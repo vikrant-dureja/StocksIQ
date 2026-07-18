@@ -32,10 +32,15 @@ cookies: dict[str, str] = {"theme": "auto"}
 # per-stock company-page enrichment (one request per result row) fired
 # dozens of concurrent requests at once, which got Screener.in to 429 and
 # then briefly hard-block the connection entirely (a confirmed real
-# incident, not theoretical). Keep this conservative - it's a personal
-# scraping tool, not something that needs to be fast.
-_REQUEST_SEMAPHORE = asyncio.Semaphore(2)
-_MIN_REQUEST_INTERVAL_SECONDS = 0.6
+# incident, not theoretical).
+#
+# Was Semaphore(2) / 0.6s before 2026-07-18 - loosened to Semaphore(5) /
+# 0.15s per explicit user request, accepting the re-block risk in exchange
+# for speed. The 429 backoff-retry below is unchanged and remains the
+# safety net. If Screener.in starts 429ing persistently again, revert
+# these two values first.
+_REQUEST_SEMAPHORE = asyncio.Semaphore(5)
+_MIN_REQUEST_INTERVAL_SECONDS = 0.15
 _last_request_at = 0.0
 _throttle_lock = asyncio.Lock()
 
@@ -226,7 +231,28 @@ async def get_screens_page(page: int | None = None) -> list[dict[str, str]]:
     ]
 
 
+# Per-symbol cache: the same stock's company page was being re-scraped
+# from scratch every time it appeared in ANY lens's results - including
+# duplicate fetches for the same stock across different lenses within a
+# single Strong Picks pull. This data (D/E, promoter %, 5yr growth, etc)
+# is annual/quarterly-cadence and doesn't meaningfully change intra-day,
+# so a 24h TTL eliminates nearly all of that duplicate work while staying
+# far shorter-lived than the 7-day cache qualitative_engine.py uses for
+# fuzzier qualitative facts.
+_RATIOS_CACHE: dict[str, tuple[float, dict]] = {}
+_RATIOS_CACHE_TTL_SECONDS = 24 * 60 * 60
+
+
 async def get_full_ratios(symbol: str) -> dict[str, str]:
+    cached = _RATIOS_CACHE.get(symbol)
+    if cached and time.time() - cached[0] < _RATIOS_CACHE_TTL_SECONDS:
+        return cached[1]
+    ratios = await _get_full_ratios_uncached(symbol)
+    _RATIOS_CACHE[symbol] = (time.time(), ratios)
+    return ratios
+
+
+async def _get_full_ratios_uncached(symbol: str) -> dict[str, str]:
     """Extra per-stock fields a screen's raw/preview table never includes -
     it only ever returns a fixed default column set (S.No, Name, CMP, P/E,
     Mar Cap, Div Yld, NP Qtr, Qtr Profit Var, Sales Qtr, Qtr Sales Var,

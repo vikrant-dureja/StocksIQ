@@ -152,7 +152,7 @@ def _hard_lt(value: float | None, threshold: float, label: str, query_confirmed:
 
 
 # Every Layer 1 hard-filter field is, by construction, already guaranteed
-# by that lens's own screener query (see fantastic_four.py - the queries
+# by that lens's own screener query (see super_heroes.py - the queries
 # were built FROM these exact thresholds). When the company-page scrape
 # can't resolve a field (some pages don't expose it at all - e.g. OPM and
 # Interest Coverage Ratio are never surfaced as scrapeable ratios, and a
@@ -172,9 +172,9 @@ _LENS_QUERY_CLAUSES: dict[str, list[tuple[str, str, float]]] = {}
 
 def _query_clauses(lens_key: str) -> list[tuple[str, str, float]]:
     if lens_key not in _LENS_QUERY_CLAUSES:
-        from app.fantastic_four import FANTASTIC_FOUR  # local import - avoids a cycle at module load
+        from app.super_heroes import SUPER_HEROES  # local import - avoids a cycle at module load
 
-        screen = FANTASTIC_FOUR.get(lens_key)
+        screen = SUPER_HEROES.get(lens_key)
         _LENS_QUERY_CLAUSES[lens_key] = _parse_query_clauses(screen["query"]) if screen else []
     return _LENS_QUERY_CLAUSES[lens_key]
 
@@ -549,6 +549,44 @@ async def _deep_value(row: dict) -> dict:
     return await _finalize_scan(checks, row, flags=flags)
 
 
+async def _legacy_scan(row: dict) -> dict:
+    """A5 LEGACY SCAN Layer 1 - the exact hard gate from the framework's own
+    sourcing query: already-proven 10-25yr compounders, checked for
+    continued safety. Parts 2-3 of the framework (CAGR-consistency across
+    windows, capital-allocation/split-bonus history, crisis survival,
+    succession, moat trajectory) are qualitative and route through the
+    existing Layer 2/2B machinery like every other lens's non-numeric
+    checks (Q1/Q2/Q3/Q6/Q8) - no bespoke code needed here."""
+    roce, roce_flag = _bounded(row, "roce", ("roce",))
+    roe = _find(row, ("roe",), ("return", "equity"))
+    de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
+    promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
+    pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
+    # 10yr sales/profit growth and dividend payout aren't scraped by
+    # get_full_ratios() (which only pulls the 5yr growth row) - these
+    # resolve via the query-trust fallback below rather than a real
+    # per-stock value, same as quality_scan's OPM/Interest Coverage do.
+    sales10 = _find(row, ("sales", "growth", "10"))
+    profit10 = _find(row, ("profit", "growth", "10"))
+    div_payout = _find(row, ("dividend", "payout"))
+    mcap = _find(row, ("market", "cap"))
+
+    checks = [
+        _hard_gt(roce, 15, "ROCE", query_confirmed=_query_confirms("legacy_scan", "return on capital employed", ">", 15)),
+        _hard_gt(roe, 15, "ROE", query_confirmed=_query_confirms("legacy_scan", "return on equity", ">", 15)),
+        _hard_lt(de, 0.5, "Debt/Equity", query_confirmed=_query_confirms("legacy_scan", "debt to equity", "<", 0.5)),
+        _hard_gt(promoter, 30, "Promoter holding %", query_confirmed=_query_confirms("legacy_scan", "promoter holding", ">", 30)),
+        _hard_lt(pledge, 5, "Pledging %", query_confirmed=_query_confirms("legacy_scan", "pledged percentage", "<", 5)),
+        _hard_gt(sales10, 12, "10yr sales growth", query_confirmed=_query_confirms("legacy_scan", "sales growth 10years", ">", 12)),
+        _hard_gt(profit10, 12, "10yr profit growth", query_confirmed=_query_confirms("legacy_scan", "profit growth 10years", ">", 12)),
+        _hard_gt(div_payout, 15, "Dividend payout ratio", query_confirmed=_query_confirms("legacy_scan", "dividend payout ratio", ">", 15)),
+        _hard_gt(mcap, 10_000, "Market cap", query_confirmed=_query_confirms("legacy_scan", "market capitalization", ">", 10_000)),
+    ]
+    flags = [f for f in (roce_flag, de_flag, promoter_flag, pledge_flag) if f]
+
+    return await _finalize_scan(checks, row, flags=flags)
+
+
 async def _punts(row: dict) -> dict:
     """A3 MB PUNT - kill-switch red flags only; outside the Layer 1-3
     architecture, always capped at Amber at best."""
@@ -581,11 +619,12 @@ _LENSES = {
     "quality_scan": _quality_scan,
     "punts": _punts,
     "deep_value": _deep_value,
+    "legacy_scan": _legacy_scan,
 }
 
 
 async def evaluate(key: str, row: dict) -> dict:
-    """Deep-dive a single screen row for Fantastic Four lens `key`.
+    """Deep-dive a single screen row for Super Heroes lens `key`.
 
     Returns {"status": "green"|"amber"|"red", "label": "<emoji> Word",
     "dot": "<emoji>", "reasons": [...]}. Unknown lenses get a neutral amber
