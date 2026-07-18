@@ -216,13 +216,13 @@ async function initCommunityScreens() {
     const data = await api("/api/community-screens");
     communityCurrentData = data;
     listEl.innerHTML = "";
-    const ul = el("ul");
+    const tabs = el("div", { class: "screen-tabs" });
     for (const screen of data.screens) {
-      const li = el("li");
-      li.appendChild(el("a", { class: "stock-link", href: screen.href, target: "_blank", text: screen.text }));
-      ul.appendChild(li);
+      tabs.appendChild(
+        el("a", { class: "screen-tab-link", href: screen.href, target: "_blank", text: screen.text })
+      );
     }
-    listEl.appendChild(ul);
+    listEl.appendChild(tabs);
     verifyBtn.disabled = false;
   } catch (e) {
     listEl.innerHTML = "";
