@@ -55,6 +55,12 @@ function wireVerifyButton(buttonId, getData, getFilenamePrefix) {
 let shInitialized = false;
 let communityInitialized = false;
 
+$("#home-link").addEventListener("click", () => {
+  $$(".tab-btn").forEach((b) => b.classList.remove("active"));
+  $$(".tab-panel").forEach((p) => p.classList.remove("active"));
+  $("#landing-hint").style.display = "";
+});
+
 $$(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     $$(".tab-btn").forEach((b) => b.classList.remove("active"));
