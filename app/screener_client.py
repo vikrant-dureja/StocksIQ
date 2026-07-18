@@ -108,7 +108,7 @@ def is_logged_in() -> bool:
     return bool(cookies.get("sessionid"))
 
 
-async def _get(endpoint: str, params: dict[str, Any] | None = None, _retries: int = 2) -> httpx.Response:
+async def _get(endpoint: str, params: dict[str, Any] | None = None, _retries: int = 4) -> httpx.Response:
     async with _REQUEST_SEMAPHORE:
         await _throttle()
         async with httpx.AsyncClient() as client:
@@ -117,7 +117,12 @@ async def _get(endpoint: str, params: dict[str, Any] | None = None, _retries: in
             )
 
     if response.status_code == 429 and _retries > 0:
-        backoff = 2.0 * (3 - _retries)  # 2s, then 4s
+        # 3s, 6s, 9s, 12s (30s total worst case) - a full background prefetch
+        # pass over every lens plus a manual tab click can legitimately queue
+        # up enough requests to trip Screener.in's rate limit even under the
+        # throttle above; that's a transient window, not a real block, so
+        # give it room to clear instead of surfacing a 429 to the user.
+        backoff = 3.0 * (5 - _retries)
         logging.warning("Screener.in rate-limited %s - backing off %.0fs (%d retries left)", endpoint, backoff, _retries)
         await asyncio.sleep(backoff)
         return await _get(endpoint, params=params, _retries=_retries - 1)

@@ -174,6 +174,11 @@ async function prefetchRemaining(keys) {
       // Silent - this is a background warm-up, not a user-visible action;
       // a real click on that tab will surface any actual error normally.
     }
+    // Breathing room between lenses so this loop doesn't keep the shared
+    // request throttle saturated back-to-back - a manual tab click landing
+    // mid-prefetch is more likely to slot into a gap instead of queueing
+    // behind a solid backlog and risking a 429.
+    await new Promise((r) => setTimeout(r, 2000));
   }
 }
 
