@@ -64,7 +64,7 @@ function renderStocksTable(container, stocks) {
           // Visible inline, not hover-only - a Green must never look fully
           // verified when Q1/Q2/Q3/Q6/Q8 (moat, margin trend, etc) haven't
           // actually been checked.
-          cell.appendChild(el("span", { class: "rag-review-badge", title: "Needs qualitative review", text: " 🔍" }));
+          cell.appendChild(el("span", { class: "rag-review-badge", title: "Needs qualitative review", text: " (review)" }));
         }
         if (stock._rag_reasons) cell.title = stock._rag_reasons;
       } else {
