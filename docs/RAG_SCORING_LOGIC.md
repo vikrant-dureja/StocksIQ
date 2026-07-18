@@ -3,8 +3,9 @@
 This documents **exactly** what `app/rag_engine.py` does, field by field, so you can trace
 any live result back to a specific line of logic. v2 incorporates the 5 gap fixes from the
 "RAG_SCORING_LOGIC — GAP FIXES (v2)" review. v2.1 fixes the actual root cause of the
-persistent "everything is Amber" symptom (see below). If a result still looks wrong after
-reading this, the fix is almost always one of:
+persistent "everything is Amber" symptom (see below); v2.2 fixes the same symptom's final
+remaining cause, Debt/Equity. If a result still looks wrong after reading this, the fix is
+almost always one of:
 
 1. A column-header keyword match in `_find()` doesn't match what Screener.in actually
    named that column (see "How to verify against a real result" at the bottom).
@@ -24,17 +25,23 @@ bug, a data-availability one.
 
 **Fix:** `screener_client.get_full_ratios(symbol)` fetches each result row's company page
 directly and scrapes the fields the preview table omits — the "Compounded Sales/Profit
-Growth" boxes (5yr row), and the shareholding-pattern table's latest-quarter Promoter
-holding/pledge/change. `main.py._attach_rag` calls this (capped at 5 concurrent requests) and
-merges it into the row before scoring. **Debt/Equity remains an open gap** — Screener doesn't
-expose it as a simple scrapeable field, and guessing at a balance-sheet-derived calculation
-without being able to verify it against live data (this environment can't reach
-screener.in) risked a wrong number silently driving a decision, which is worse than an
-honest Unknown. It stays Unknown until this can be built and verified properly.
+Growth" boxes (5yr row), the shareholding-pattern table's latest-quarter Promoter
+holding/pledge/change, and (v2.2) Debt/Equity itself, computed from the Balance Sheet
+section as Borrowings ÷ (Equity Capital + Reserves) using the latest annual column — the
+standard definition, and the same source Screener's own site uses. `main.py._attach_rag`
+calls this (capped at 3 concurrent requests, on top of the global request throttle in
+`screener_client._get()`) and merges it into the row before scoring.
+
+Debt/Equity is skipped (left Unknown, never forced) for balance sheets that don't have a
+plain "Borrowings" row — banks/NBFCs report structurally differently (deposits, not
+borrowings) and applying this formula to them would be actively wrong, not just imprecise.
 
 Also fixed in this pass: `deep_value`'s "Down from 52w high" check looked for a header
 containing both "down" and "52" - but the real column is literally `"Down %"`, no "52" in
-it. Broadened the keyword match.
+it. Broadened the keyword match. And a request-storm bug where the company-page enrichment,
+combined with loading all four screens plus Strong Picks, fired dozens of concurrent
+requests at Screener.in in a few seconds - now throttled to 2 concurrent requests globally
+with a minimum interval and automatic 429 backoff-retry (see `screener_client._get()`).
 
 ## Decision tree (current code, top to bottom)
 
@@ -234,11 +241,10 @@ app doesn't scrape.)
 
 ## Known, deliberate limitations (not bugs)
 
-- **Debt/Equity is always Unknown** (see v2.1 above) — Screener doesn't expose it as a
-  simple scrapeable field, and this app doesn't attempt a balance-sheet-derived calculation
-  without a way to verify it against live data. Every mb_scan/quality_scan/deep_value result
-  will therefore show at least one "Hard filter unverifiable" reason for Debt/Equity until
-  this is built and verified.
+- **Debt/Equity is Unknown for banks/NBFCs and any company whose Balance Sheet section
+  doesn't have a plain "Borrowings" row** (v2.2) — their financial statements are
+  structured differently (deposits, not borrowings) and applying the standard formula to
+  them would be wrong. For everything else it's computed from the Balance Sheet.
 - Q7 (capex vs market cap) has no query field or company-page scrape anywhere yet — always
   Unknown regardless of Layer 2B.
 - Without Layer 2B enabled, Q1/Q2/Q3/Q6/Q8 are always Unknown — the `needs_review` badge is

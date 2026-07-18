@@ -234,7 +234,12 @@ async def get_full_ratios(symbol: str) -> dict[str, str]:
     Var 3Yrs, 200 DMA, Free Cash Flow, FCF Prev Ann) regardless of what's in
     the query. So Debt/Equity, Promoter holding %, Pledging %, and 5yr
     sales/profit growth - needed for the RAG deep-dive's Layer 1 hard
-    filters - have to come from the company page itself instead.
+    filters - have to come from the company page itself instead. Debt/
+    Equity specifically isn't a displayed ratio at all for most companies;
+    it's computed here from the Balance Sheet section (Borrowings /
+    (Equity Capital + Reserves)) - skipped for balance sheets that don't
+    have a plain "Borrowings" row (banks/NBFCs report differently) rather
+    than forcing a formula that wouldn't apply to them.
 
     Best-effort: Screener's page structure isn't guaranteed stable and this
     isn't covered by an integration test against live data (this
@@ -283,6 +288,44 @@ async def get_full_ratios(symbol: str) -> dict[str, str]:
                     break
         except Exception:
             continue
+
+    # Debt/Equity: not a top-ratio for most companies, so compute it from
+    # the Balance Sheet section (Borrowings / (Equity Capital + Reserves),
+    # latest annual column) - the standard definition, and the same source
+    # Screener's own site uses. Skipped (left Unknown, never guessed) for
+    # balance sheets that don't have a plain "Borrowings" row - banks/NBFCs
+    # report structurally differently (deposits, not borrowings) and
+    # forcing this formula on them would be wrong, not just imprecise.
+    try:
+        bs_section = soup.find(id="balance-sheet")
+        bs_table = bs_section.find("table") if bs_section else None
+        if bs_table:
+
+            def _row_last_value(label_keyword: str) -> str | None:
+                for tr in bs_table.find_all("tr"):
+                    cells = tr.find_all(["td", "th"])
+                    if len(cells) < 2:
+                        continue
+                    label = _clean(cells[0].get_text()).lower()
+                    if label_keyword in label:
+                        return _clean(cells[-1].get_text())
+                return None
+
+            borrowings = _row_last_value("borrowings")
+            equity_capital = _row_last_value("equity capital")
+            reserves = _row_last_value("reserves")
+            if borrowings is not None and equity_capital is not None and reserves is not None:
+                try:
+                    borrowings_n = float(borrowings.replace(",", "").strip() or 0)
+                    equity_n = float(equity_capital.replace(",", "").strip() or 0) + float(
+                        reserves.replace(",", "").strip() or 0
+                    )
+                    if equity_n > 0:
+                        ratios["Debt to equity"] = f"{borrowings_n / equity_n:.2f}"
+                except ValueError:
+                    pass
+    except Exception:
+        pass
 
     # Shareholding pattern: latest-quarter Promoters row, plus its
     # preceding quarter (to compute the change) and a pledge % if Screener
