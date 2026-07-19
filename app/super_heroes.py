@@ -56,28 +56,14 @@ SUPER_HEROES = {
     },
     "penny_scan": {
         "label": "Penny Scan",
-        "description": "Grade-A micro-caps priced low from neglect, not distress - stricter than every other lens.",
-        # This is the "B+" (loosest) sourcing query from the v2 framework
-        # update, deliberately - the original strict query (ROCE>20,
-        # D/E<0.3, Promoter>50, growth>15, pledge=0, CMP<100) returned zero
-        # results, for two confirmed reasons: (1) Screener.in leaves
-        # Pledged percentage BLANK/null for genuinely zero-pledge companies
-        # rather than storing a literal "0", so an exact "= 0" match
-        # silently excludes every truly clean company; (2) "Free cash flow"
-        # bare is not a recognized Screener.in field name and silently
-        # returns zero results (no error) - live isolation testing found
-        # this was the dominant cause (230 candidates -> 0 the moment this
-        # clause was added); "Free cash flow last year" is the correct
-        # field, same one every other lens already uses. This query sources
-        # a candidate pool at the loosest ("B+") thresholds; rag_engine's
-        # _penny_scan then classifies each result into Tier A+/A/B+ (or
-        # disqualifies it) using the full strict framework - see there.
+        "description": "Low-priced micro-caps that clear a basic liquidity/profitability/safety bar.",
+        # Vikrant's simplified 5-filter penny/micro-cap screen (price, size,
+        # liquidity, profitability, pledging) - replaces the earlier tiered
+        # A+/A/B+ framework per explicit request.
         "query": (
-            "Return on capital employed > 17 AND Debt to equity < 0.4 "
-            "AND Pledged percentage < 1 AND Promoter holding > 40 "
-            "AND Sales growth 5years > 12 AND Profit growth 5years > 12 "
-            "AND Free cash flow last year > 0 AND Market Capitalization > 100 "
-            "AND Market Capitalization < 1000"
+            "Current price < 20 AND Market Capitalization < 500 "
+            "AND Volume > 100000 AND Return on equity > 10 "
+            "AND Pledged percentage < 10"
         ),
     },
 }
