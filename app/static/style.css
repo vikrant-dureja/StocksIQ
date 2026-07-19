@@ -204,9 +204,6 @@ table {
   width: 100%;
   border-collapse: collapse;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
 }
 
 th, td {
@@ -234,10 +231,15 @@ tr:hover td { background: var(--panel-raised); }
 
 /* The table scrolls within its own box (both directions) instead of the
    whole page growing - header row and frozen columns below use position:
-   sticky relative to THIS scrolling container, not the page. */
+   sticky relative to THIS scrolling container, not the page. Border/radius
+   live here rather than on <table> itself: overflow:hidden on the table
+   would establish its own clipped ancestor box, which breaks position:
+   sticky on th/td (they'd stick relative to the table, not this container). */
 .results {
   max-height: 65vh;
   overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 /* Freezes the leading columns (through Name) so the stock stays
