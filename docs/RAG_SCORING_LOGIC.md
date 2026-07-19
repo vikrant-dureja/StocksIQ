@@ -243,13 +243,18 @@ lens's Q1/Q2/Q3/Q6/Q8.
 ### `penny_scan` (Penny Scan) — deliberately stricter than every other lens, tiered A+/A/B+
 
 **Sourcing query is the "B+" (loosest) query, not the strict thresholds below.** The original
-exact `Pledged percentage = 0` + hard `Current price < 100` query returned zero results:
-Screener.in leaves the pledging field blank/null for genuinely zero-pledge companies rather than
-storing a literal `0`, so an exact-match query silently excludes every truly clean company; and a
-hard CMP ceiling combined with a market-cap floor over-constrains the pool (mcap ÷ price = share
-count, forcing an implausible share count for genuine Indian micro-caps). The query now sources
-at `ROCE>17, D/E<0.4, Pledged<1, Promoter>40, Sales/Profit growth 5yr>12, FCF>0, 100<Mcap<1000`,
-and `_penny_scan` classifies each candidate against the *strict* framework:
+exact `Pledged percentage = 0` + hard `Current price < 100` query returned zero results, for two
+confirmed reasons: (1) Screener.in leaves the pledging field blank/null for genuinely zero-pledge
+companies rather than storing a literal `0`, so an exact-match query silently excludes every truly
+clean company; (2) bare `Free cash flow > 0` is not a recognized Screener.in field name and
+silently returns zero results with no error - live isolation testing found this was the dominant
+cause (a 230-candidate intermediate query collapsed to 0 the instant this clause was added). The
+correct field is `Free cash flow last year > 0`, the same one every other lens already uses. A
+hard CMP ceiling combined with a market-cap floor also over-constrains the pool independently
+(mcap ÷ price = share count, forcing an implausible share count for genuine Indian micro-caps).
+The query now sources at `ROCE>17, D/E<0.4, Pledged<1, Promoter>40, Sales/Profit growth 5yr>12,
+FCF last year>0, 100<Mcap<1000`, and `_penny_scan` classifies each candidate against the *strict*
+framework:
 
 | Field | Keywords | Strict (Tier A+/A) | Soft floor (Tier B+, query's own bound) |
 |---|---|---|---|
