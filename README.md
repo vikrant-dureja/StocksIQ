@@ -2,8 +2,8 @@
 
 A small FastAPI + vanilla-JS site over Screener.in for:
 
-- **Vikrant's Super Heroes** — five standing screens (MB Scan, Quality Scan, Punts, Deep Value, Legacy Scan) as live, refreshable result tables, each row deep-dived and tagged with a 🟢/🟡/🔴 **RAG dot**.
-- **Strong Picks** — a sixth tab aggregating every stock that came out Green in one or more of the other five screens, tagged with which screen(s) it's coming from.
+- **Vikrant's Super Heroes** — six standing screens (MB Scan, Quality Scan, Punts, Deep Value, Legacy Scan, Penny Scan) as live, refreshable result tables, each row deep-dived and tagged with a 🟢/🟡/🔴 **RAG dot**.
+- **Strong Picks** — a seventh tab aggregating every stock that came out Green in one or more of the other six screens, tagged with which screen(s) it's coming from.
 - **Community Screens** — Screener.in's own pre-made screens, listed by name/link.
 - **Stock Lookup** — enter any symbol, see its quick ratios and whether it currently passes each Super Heroes screen's hard filters.
 - **Verify** — every panel has a Verify button that saves its currently loaded data as a

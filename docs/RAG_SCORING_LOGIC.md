@@ -240,6 +240,32 @@ crisis survival, succession, moat trajectory) are not implemented as bespoke che
 route through the standard Layer 2/2B "needs qualitative review" machinery like every other
 lens's Q1/Q2/Q3/Q6/Q8.
 
+### `penny_scan` (Penny Scan) — deliberately stricter than every other lens
+
+| Field | Keywords | Threshold |
+|---|---|---|
+| ROCE (bounded) | `roce` | > 20 |
+| Debt/Equity (bounded) | `debt`+`equity` | < 0.3 |
+| Promoter holding % (bounded) | `promoter`+`hold` | > 50 |
+| 5yr sales growth | `sales`+`growth`+`5` | > 15 |
+| 5yr profit growth | `profit`+`growth`+`5` | > 15 |
+| Current price | `current`+`price` | < 100 |
+
+Auto-disqualifiers (instant Red):
+- Any pledging at all (> 0%, not the usual < 5%) — zero tolerance for this price band.
+- P/E < 2 with promoter holding > 60% — the Taparia/Jindal Poly illiquidity signature.
+- Market cap < ₹100 Cr — below the framework's own verifiability floor.
+
+FCF (3 consecutive years) and the query's exact `pledged = 0` clause aren't independently
+re-derivable from scraped columns — trusted via the underlying query, same logic as MB Scan's
+FCF note. Two flags are *always* appended regardless of how clean Stage 1 looks: a reminder that
+auditor opinion, name/business-change history and BSE/NSE penalty history can't be checked from
+scraped data, and a mandatory Stage 2 liquidity note (avg daily ₹ value traded isn't scraped
+either). Since any non-empty flag list caps a result at Amber (never silent Green), this means
+**Penny Scan can never auto-confirm Green** — a "Grade-A Penny" call always needs a human to
+close the liquidity/governance loop first, matching the framework's "assume guilty until proven
+clean" base rate for this price band.
+
 ### `punts` (MB Punt) — separate, simpler framework, no Layer 2/3
 
 Kill-switches only, outside the Layer 1-3 architecture:

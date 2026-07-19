@@ -54,4 +54,16 @@ SUPER_HEROES = {
             "AND Dividend Payout Ratio > 15 AND Market Capitalization > 10000"
         ),
     },
+    "penny_scan": {
+        "label": "Penny Scan",
+        "description": "Grade-A micro-caps priced low from neglect, not distress - stricter than every other lens.",
+        "query": (
+            "Return on capital employed > 20 AND Debt to equity < 0.3 "
+            "AND Pledged percentage = 0 AND Promoter holding > 50 "
+            "AND Sales growth 5years > 15 AND Profit growth 5years > 15 "
+            "AND Free cash flow > 0 AND Free cash flow last year > 0 "
+            "AND Free cash flow 2 years back > 0 AND Current price < 100 "
+            "AND Market Capitalization > 100"
+        ),
+    },
 }

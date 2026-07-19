@@ -587,6 +587,75 @@ async def _legacy_scan(row: dict) -> dict:
     return await _finalize_scan(checks, row, flags=flags)
 
 
+_PENNY_MANUAL_VERIFY_NOTE = (
+    "PENNY SCAN Stage 1 also requires manually verifying: a clean/unmodified auditor "
+    "opinion, no recent name change + business-line change together, no BSE/NSE penalty "
+    "history in the last 3 years, and standalone profit not materially diverging from "
+    "consolidated with no explanation - none of these are derivable from scraped screener "
+    "data, so they're never used to grant Green here, only to warn."
+)
+
+_PENNY_LIQUIDITY_NOTE = (
+    "Stage 2 liquidity gate (mandatory here, not a soft flag): avg daily Rs value traded "
+    "isn't available from scraped data - verify manually before sizing any position (cap "
+    "at ~10-15% of avg daily traded value). This scan intentionally never auto-confirms "
+    "Green without that check, however clean Stage 1 looks."
+)
+
+
+async def _penny_scan(row: dict) -> dict:
+    """PENNY SCAN - Grade-A micro-cap lens, deliberately stricter than every
+    other lens (higher base rate of fraud/illiquidity in this price band).
+    Reuses the same query-trust + sanity-bounds + Layer 2/2B machinery as
+    every other lens, plus PENNY-specific auto-disqualifiers (zero pledging
+    tolerance, the Taparia/Jindal Poly illiquidity signature) and two
+    always-on flags for checks that genuinely can't be derived from scraped
+    Screener.in data (auditor opinion, name/business-change history, BSE/NSE
+    penalty history, liquidity). Those flags mean a full Stage-1 pass still
+    caps at Amber, never silently Green - matching the framework's "assume
+    guilty until proven clean" base rate for this price band."""
+    roce, roce_flag = _bounded(row, "roce", ("roce",))
+    de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
+    pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
+    promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
+    sales5 = _find(row, ("sales", "growth", "5"))
+    profit5 = _find(row, ("profit", "growth", "5"))
+    price = _find(row, ("current", "price"))
+    mcap = _find(row, ("market", "cap"))
+    pe = _find(row, ("price", "earning"), ("p/e",))
+
+    checks = [
+        _hard_gt(roce, 20, "ROCE", query_confirmed=_query_confirms("penny_scan", "return on capital employed", ">", 20)),
+        _hard_lt(de, 0.3, "Debt/Equity", query_confirmed=_query_confirms("penny_scan", "debt to equity", "<", 0.3)),
+        _hard_gt(promoter, 50, "Promoter holding %", query_confirmed=_query_confirms("penny_scan", "promoter holding", ">", 50)),
+        _hard_gt(sales5, 15, "5yr sales growth", query_confirmed=_query_confirms("penny_scan", "sales growth 5years", ">", 15)),
+        _hard_gt(profit5, 15, "5yr profit growth", query_confirmed=_query_confirms("penny_scan", "profit growth 5years", ">", 15)),
+        _hard_lt(price, 100, "Current price", query_confirmed=_query_confirms("penny_scan", "current price", "<", 100)),
+    ]
+    # FCF (3 consecutive years) and exact zero pledging aren't independently
+    # re-derivable from scraped columns (no FCF field, and the query's "= 0"
+    # clause isn't a >/< comparison _query_confirms can parse) - the query
+    # itself already guarantees both for every row it returns, same logic
+    # as MB SCAN's FCF note above.
+
+    disqualifiers = []
+    if pledge is not None and pledge > 0:
+        disqualifiers.append(f"Any pledging ({pledge:g}%) - PENNY SCAN zero-tolerance auto-disqualifier")
+    if pe is not None and pe < 2 and promoter is not None and promoter > 60:
+        disqualifiers.append(
+            f"P/E {pe:g} < 2 with promoter holding {promoter:g}% > 60% - Taparia/Jindal Poly "
+            "illiquidity signature, auto-disqualifier regardless of other fundamentals"
+        )
+    if mcap is not None and mcap < 100:
+        disqualifiers.append("Market cap < Rs 100 Cr - below the framework's verifiability floor")
+
+    flags = [f for f in (roce_flag, de_flag, pledge_flag, promoter_flag) if f]
+    flags.append(_PENNY_MANUAL_VERIFY_NOTE)
+    flags.append(_PENNY_LIQUIDITY_NOTE)
+
+    return await _finalize_scan(checks, row, disqualifiers, flags)
+
+
 async def _punts(row: dict) -> dict:
     """A3 MB PUNT - kill-switch red flags only; outside the Layer 1-3
     architecture, always capped at Amber at best."""
@@ -620,6 +689,7 @@ _LENSES = {
     "punts": _punts,
     "deep_value": _deep_value,
     "legacy_scan": _legacy_scan,
+    "penny_scan": _penny_scan,
 }
 
 
