@@ -602,18 +602,58 @@ _PENNY_LIQUIDITY_NOTE = (
     "Green without that check, however clean Stage 1 looks."
 )
 
+# Tier A+/A thresholds vs. the B+ ("loosest") sourcing query's own thresholds
+# (see super_heroes.py) - a value strictly better than the A-level threshold
+# is a Tier A+/A pass; a value that only clears the query's own looser floor
+# is a Tier B+ "soft miss" on that one dimension. (op, strict_threshold,
+# soft_threshold, field_keyword-for-_query_confirms, display label).
+_PENNY_TIER_FIELDS = [
+    (">", 20, 17, "return on capital employed", "ROCE"),
+    ("<", 0.3, 0.4, "debt to equity", "Debt/Equity"),
+    (">", 50, 40, "promoter holding", "Promoter holding %"),
+    (">", 15, 12, "sales growth 5years", "5yr sales growth"),
+    (">", 15, 12, "profit growth 5years", "5yr profit growth"),
+]
+
+
+def _tier_band(value: float | None, op: str, strict_thr: float, soft_thr: float, keyword: str, label: str) -> tuple[str, str]:
+    """Classifies one Stage 1 dimension as 'strict' (clears the Tier A+/A
+    bar), 'soft' (only clears the B+ sourcing query's own looser floor -
+    a "soft miss" per the v2 framework's B+ tier rules), or 'fail' (misses
+    even that). A value the company-page scrape can't resolve is trusted as
+    'soft', since the sourcing query itself already guarantees at least the
+    soft threshold for every row it returns."""
+    if value is None:
+        if _query_confirms("penny_scan", keyword, op, soft_thr):
+            return "soft", label
+        return "unknown", label
+    if op == ">":
+        if value > strict_thr:
+            return "strict", label
+        if value > soft_thr:
+            return "soft", label
+        return "fail", f"{label} {value:g} (below even the B+ floor of {soft_thr:g})"
+    else:
+        if value < strict_thr:
+            return "strict", label
+        if value < soft_thr:
+            return "soft", label
+        return "fail", f"{label} {value:g} (above even the B+ ceiling of {soft_thr:g})"
+
 
 async def _penny_scan(row: dict) -> dict:
     """PENNY SCAN - Grade-A micro-cap lens, deliberately stricter than every
     other lens (higher base rate of fraud/illiquidity in this price band).
-    Reuses the same query-trust + sanity-bounds + Layer 2/2B machinery as
-    every other lens, plus PENNY-specific auto-disqualifiers (zero pledging
-    tolerance, the Taparia/Jindal Poly illiquidity signature) and two
-    always-on flags for checks that genuinely can't be derived from scraped
-    Screener.in data (auditor opinion, name/business-change history, BSE/NSE
-    penalty history, liquidity). Those flags mean a full Stage-1 pass still
-    caps at Amber, never silently Green - matching the framework's "assume
-    guilty until proven clean" base rate for this price band."""
+    v2: sources from the "B+" (loosest) query (see super_heroes.py for why
+    the original exact-pledge/hard-CMP query returned zero results), then
+    classifies each candidate into Tier A+ (CMP<50, every dimension at the
+    strict Stage 1 bar), Tier A (CMP 50-250, same strict bar), or Tier B+
+    (CMP<250, exactly one of the five quantitative dimensions only clears
+    the B+ floor, not the strict one) - per the framework's "tightness
+    stays the same, only the price/size band and a single soft-miss
+    allowance flex" rule. More than one soft miss, or any auto-
+    disqualifier (pledging, the Taparia/Jindal Poly illiquidity signature,
+    sub-Rs100Cr mcap), is an immediate Red regardless of tier."""
     roce, roce_flag = _bounded(row, "roce", ("roce",))
     de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
     pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
@@ -623,20 +663,6 @@ async def _penny_scan(row: dict) -> dict:
     price = _find(row, ("current", "price"))
     mcap = _find(row, ("market", "cap"))
     pe = _find(row, ("price", "earning"), ("p/e",))
-
-    checks = [
-        _hard_gt(roce, 20, "ROCE", query_confirmed=_query_confirms("penny_scan", "return on capital employed", ">", 20)),
-        _hard_lt(de, 0.3, "Debt/Equity", query_confirmed=_query_confirms("penny_scan", "debt to equity", "<", 0.3)),
-        _hard_gt(promoter, 50, "Promoter holding %", query_confirmed=_query_confirms("penny_scan", "promoter holding", ">", 50)),
-        _hard_gt(sales5, 15, "5yr sales growth", query_confirmed=_query_confirms("penny_scan", "sales growth 5years", ">", 15)),
-        _hard_gt(profit5, 15, "5yr profit growth", query_confirmed=_query_confirms("penny_scan", "profit growth 5years", ">", 15)),
-        _hard_lt(price, 100, "Current price", query_confirmed=_query_confirms("penny_scan", "current price", "<", 100)),
-    ]
-    # FCF (3 consecutive years) and exact zero pledging aren't independently
-    # re-derivable from scraped columns (no FCF field, and the query's "= 0"
-    # clause isn't a >/< comparison _query_confirms can parse) - the query
-    # itself already guarantees both for every row it returns, same logic
-    # as MB SCAN's FCF note above.
 
     disqualifiers = []
     if pledge is not None and pledge > 0:
@@ -648,8 +674,43 @@ async def _penny_scan(row: dict) -> dict:
         )
     if mcap is not None and mcap < 100:
         disqualifiers.append("Market cap < Rs 100 Cr - below the framework's verifiability floor")
+    # FCF positive isn't independently re-derivable from scraped columns (no
+    # FCF field) - the sourcing query already guarantees it for every row.
+
+    values = (roce, de, promoter, sales5, profit5)
+    states = [_tier_band(v, op, strict, soft, kw, label) for v, (op, strict, soft, kw, label) in zip(values, _PENNY_TIER_FIELDS)]
+    fails = [msg for state, msg in states if state == "fail"]
+    softs = [label for state, label in states if state == "soft"]
+    unknowns = [label for state, label in states if state == "unknown"]
+    disqualifiers.extend(fails)
+    if len(softs) > 1:
+        disqualifiers.append(
+            "More than one Stage 1 dimension only clears the B+ floor, not the strict bar "
+            f"({', '.join(softs)}) - fails PENNY SCAN's 'at most one soft miss' rule even for Tier B+"
+        )
+
+    checks: list[tuple[str, str]] = []
+    tier_note = None
+    if not disqualifiers:
+        if softs:
+            tier_note = f"Tier B+ - one dimension below the Grade-A threshold: {softs[0]}"
+        elif price is not None and price < 50:
+            tier_note = "Tier A+ - CMP < Rs 50, every Stage 1 dimension clears the strict bar"
+        elif price is not None and price < 250:
+            tier_note = "Tier A - CMP Rs 50-250, every Stage 1 dimension clears the strict bar"
+        elif price is not None:
+            tier_note = f"Unclassified - CMP Rs {price:g} is outside the defined A+/A price tiers (<Rs 250); verify manually"
+        else:
+            tier_note = "Unclassified - current price not available to assign a price tier"
+        checks.append(("pass", ""))
+    else:
+        checks.append(("fail", "PENNY SCAN Stage 1/auto-disqualifier check failed"))
 
     flags = [f for f in (roce_flag, de_flag, pledge_flag, promoter_flag) if f]
+    if unknowns:
+        flags.append(f"Could not verify from scraped data (trusted via sourcing query): {', '.join(unknowns)}")
+    if tier_note:
+        flags.append(tier_note)
     flags.append(_PENNY_MANUAL_VERIFY_NOTE)
     flags.append(_PENNY_LIQUIDITY_NOTE)
 

@@ -57,13 +57,25 @@ SUPER_HEROES = {
     "penny_scan": {
         "label": "Penny Scan",
         "description": "Grade-A micro-caps priced low from neglect, not distress - stricter than every other lens.",
+        # This is the "B+" (loosest) sourcing query from the v2 framework
+        # update, deliberately - the original strict query (ROCE>20,
+        # D/E<0.3, Promoter>50, growth>15, pledge=0, CMP<100) returned zero
+        # results: Screener.in leaves Pledged percentage BLANK/null for
+        # genuinely zero-pledge companies rather than storing a literal "0",
+        # so an exact "= 0" match silently excludes every truly clean
+        # company; and combining a hard CMP<100 ceiling with a market-cap
+        # floor over-constrains the pool (mcap / price = share count, which
+        # forces an implausibly high share count for genuine Indian
+        # micro-caps without a split history). This query sources a
+        # candidate pool at the loosest ("B+") thresholds; rag_engine's
+        # _penny_scan then classifies each result into Tier A+/A/B+ (or
+        # disqualifies it) using the full strict framework - see there.
         "query": (
-            "Return on capital employed > 20 AND Debt to equity < 0.3 "
-            "AND Pledged percentage = 0 AND Promoter holding > 50 "
-            "AND Sales growth 5years > 15 AND Profit growth 5years > 15 "
-            "AND Free cash flow > 0 AND Free cash flow last year > 0 "
-            "AND Free cash flow 2 years back > 0 AND Current price < 100 "
-            "AND Market Capitalization > 100"
+            "Return on capital employed > 17 AND Debt to equity < 0.4 "
+            "AND Pledged percentage < 1 AND Promoter holding > 40 "
+            "AND Sales growth 5years > 12 AND Profit growth 5years > 12 "
+            "AND Free cash flow > 0 AND Market Capitalization > 100 "
+            "AND Market Capitalization < 1000"
         ),
     },
 }

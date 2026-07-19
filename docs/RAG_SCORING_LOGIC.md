@@ -240,31 +240,47 @@ crisis survival, succession, moat trajectory) are not implemented as bespoke che
 route through the standard Layer 2/2B "needs qualitative review" machinery like every other
 lens's Q1/Q2/Q3/Q6/Q8.
 
-### `penny_scan` (Penny Scan) — deliberately stricter than every other lens
+### `penny_scan` (Penny Scan) — deliberately stricter than every other lens, tiered A+/A/B+
 
-| Field | Keywords | Threshold |
-|---|---|---|
-| ROCE (bounded) | `roce` | > 20 |
-| Debt/Equity (bounded) | `debt`+`equity` | < 0.3 |
-| Promoter holding % (bounded) | `promoter`+`hold` | > 50 |
-| 5yr sales growth | `sales`+`growth`+`5` | > 15 |
-| 5yr profit growth | `profit`+`growth`+`5` | > 15 |
-| Current price | `current`+`price` | < 100 |
+**Sourcing query is the "B+" (loosest) query, not the strict thresholds below.** The original
+exact `Pledged percentage = 0` + hard `Current price < 100` query returned zero results:
+Screener.in leaves the pledging field blank/null for genuinely zero-pledge companies rather than
+storing a literal `0`, so an exact-match query silently excludes every truly clean company; and a
+hard CMP ceiling combined with a market-cap floor over-constrains the pool (mcap ÷ price = share
+count, forcing an implausible share count for genuine Indian micro-caps). The query now sources
+at `ROCE>17, D/E<0.4, Pledged<1, Promoter>40, Sales/Profit growth 5yr>12, FCF>0, 100<Mcap<1000`,
+and `_penny_scan` classifies each candidate against the *strict* framework:
 
-Auto-disqualifiers (instant Red):
+| Field | Keywords | Strict (Tier A+/A) | Soft floor (Tier B+, query's own bound) |
+|---|---|---|---|
+| ROCE (bounded) | `roce` | > 20 | > 17 |
+| Debt/Equity (bounded) | `debt`+`equity` | < 0.3 | < 0.4 |
+| Promoter holding % (bounded) | `promoter`+`hold` | > 50 | > 40 |
+| 5yr sales growth | `sales`+`growth`+`5` | > 15 | > 12 |
+| 5yr profit growth | `profit`+`growth`+`5` | > 15 | > 12 |
+
+A value the company-page scrape can't resolve is trusted as clearing the soft floor (the sourcing
+query already guarantees it), never the strict bar. **Tier logic** (only applies if zero
+auto-disqualifiers and zero outright fails, i.e. no dimension misses even the soft floor):
+- 0 soft misses + CMP < ₹50 → **Tier A+**
+- 0 soft misses + CMP ₹50–250 → **Tier A**
+- exactly 1 soft miss (named in the reasons) + CMP < ₹250 → **Tier B+**
+- more than 1 soft miss → Red (fails PENNY SCAN's "at most one soft miss" rule)
+- CMP outside ₹0–250 with 0 soft misses → Unclassified, flagged for manual review
+
+Auto-disqualifiers (instant Red, independent of tier):
 - Any pledging at all (> 0%, not the usual < 5%) — zero tolerance for this price band.
 - P/E < 2 with promoter holding > 60% — the Taparia/Jindal Poly illiquidity signature.
 - Market cap < ₹100 Cr — below the framework's own verifiability floor.
 
-FCF (3 consecutive years) and the query's exact `pledged = 0` clause aren't independently
-re-derivable from scraped columns — trusted via the underlying query, same logic as MB Scan's
-FCF note. Two flags are *always* appended regardless of how clean Stage 1 looks: a reminder that
-auditor opinion, name/business-change history and BSE/NSE penalty history can't be checked from
-scraped data, and a mandatory Stage 2 liquidity note (avg daily ₹ value traded isn't scraped
-either). Since any non-empty flag list caps a result at Amber (never silent Green), this means
-**Penny Scan can never auto-confirm Green** — a "Grade-A Penny" call always needs a human to
-close the liquidity/governance loop first, matching the framework's "assume guilty until proven
-clean" base rate for this price band.
+FCF positive isn't independently re-derivable from scraped columns — trusted via the sourcing
+query, same logic as MB Scan's FCF note. Two flags are *always* appended regardless of tier: a
+reminder that auditor opinion, name/business-change history and BSE/NSE penalty history can't be
+checked from scraped data, and a mandatory Stage 2 liquidity note (avg daily ₹ value traded isn't
+scraped either). Since any non-empty flag list caps a result at Amber (never silent Green), this
+means **Penny Scan can never auto-confirm Green at any tier** — even a clean Tier A+ call always
+needs a human to close the liquidity/governance loop first, matching the framework's "assume
+guilty until proven clean" base rate for this price band.
 
 ### `punts` (MB Punt) — separate, simpler framework, no Layer 2/3
 
