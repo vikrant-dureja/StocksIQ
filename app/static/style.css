@@ -211,9 +211,10 @@ table {
 
 th, td {
   text-align: left;
-  padding: 0.5rem 0.7rem;
+  padding: 0.45rem 0.6rem;
   border-bottom: 1px solid var(--border);
-  font-size: 0.85rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -222,7 +223,7 @@ th {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   position: sticky;
   top: 0;
   background: var(--maroon);
@@ -232,6 +233,25 @@ tr:last-child td { border-bottom: none; }
 tr:hover td { background: var(--panel-raised); }
 
 .results { overflow-x: auto; }
+
+/* Freezes the leading columns (through Name) so the stock stays
+   identifiable while the remaining, often-numerous ratio columns scroll
+   horizontally - left offsets are computed per-table in app.js since
+   column widths vary by lens. */
+.sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.25);
+}
+
+th.sticky-col {
+  z-index: 3;
+  background: var(--maroon);
+}
+
+tr:hover td.sticky-col { background: var(--panel-raised); }
 
 .rag-cell {
   font-weight: 600;

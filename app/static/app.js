@@ -120,18 +120,29 @@ function renderStocksTable(container, stocks) {
     return;
   }
   const columns = Object.keys(stocks[0]).filter((c) => !c.startsWith("_"));
+  // Freeze every column up to and including Name (RAG + Name, typically) so
+  // the stock is always identifiable no matter how far right the table is
+  // scrolled - the remaining, usually-numerous ratio columns scroll freely.
+  const nameIdx = columns.indexOf("Name");
+  const stickyCount = nameIdx === -1 ? 1 : nameIdx + 1;
+
   const table = el("table");
   const thead = el("thead");
   const headRow = el("tr");
-  for (const col of columns) headRow.appendChild(el("th", { text: col }));
+  columns.forEach((col, i) => {
+    const th = el("th", { text: col });
+    if (i < stickyCount) th.classList.add("sticky-col");
+    headRow.appendChild(th);
+  });
   thead.appendChild(headRow);
   table.appendChild(thead);
 
   const tbody = el("tbody");
   for (const stock of stocks) {
     const row = el("tr");
-    for (const col of columns) {
+    columns.forEach((col, i) => {
       const cell = el("td");
+      if (i < stickyCount) cell.classList.add("sticky-col");
       if (col === "Name" && stock._url) {
         const link = el("a", { class: "stock-link", href: stock._url, target: "_blank", text: stock[col] });
         cell.appendChild(link);
@@ -155,11 +166,27 @@ function renderStocksTable(container, stocks) {
         cell.textContent = stock[col];
       }
       row.appendChild(cell);
-    }
+    });
     tbody.appendChild(row);
   }
   table.appendChild(tbody);
   container.appendChild(table);
+
+  // Sticky-left offsets depend on actual rendered column widths, which
+  // aren't known until the table is in the DOM - measure the header cells
+  // once and assign each frozen column (th + every td in that column) its
+  // cumulative left offset.
+  if (stickyCount > 0) {
+    const headerCells = headRow.querySelectorAll("th");
+    let left = 0;
+    for (let i = 0; i < stickyCount; i++) {
+      const width = headerCells[i].offsetWidth;
+      $$(`td:nth-child(${i + 1}), th:nth-child(${i + 1})`, table).forEach((c) => {
+        c.style.left = `${left}px`;
+      });
+      left += width;
+    }
+  }
 }
 
 // --- Super Heroes ------------------------------------------------------
