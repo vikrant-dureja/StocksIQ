@@ -232,7 +232,13 @@ th {
 tr:last-child td { border-bottom: none; }
 tr:hover td { background: var(--panel-raised); }
 
-.results { overflow-x: auto; }
+/* The table scrolls within its own box (both directions) instead of the
+   whole page growing - header row and frozen columns below use position:
+   sticky relative to THIS scrolling container, not the page. */
+.results {
+  max-height: 65vh;
+  overflow: auto;
+}
 
 /* Freezes the leading columns (through Name) so the stock stays
    identifiable while the remaining, often-numerous ratio columns scroll
