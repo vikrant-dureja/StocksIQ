@@ -79,6 +79,17 @@ def _find(row: dict, *keyword_groups: tuple[str, ...]) -> float | None:
     return None
 
 
+def _find_current(row: dict, *keyword_groups: tuple[str, ...]) -> float | None:
+    """Like _find, but skips period-qualified columns ("ROE 3Yr %", "Sales
+    growth 5Years", "Sales Var 3Yrs") - for checks that are about the
+    CURRENT/latest figure. Without this, a loose keyword match silently
+    grabbed a multi-year average and judged it against a current-period
+    threshold (e.g. a stock the query passed on current ROE 14 was marked
+    Red because its 3yr-average ROE column read 8)."""
+    current = {k: v for k, v in row.items() if not re.search(r"\d", k)}
+    return _find(current, *keyword_groups)
+
+
 # ---------------------------------------------------------------------------
 # Gap 1 - sanity bounds. Screener.in's own data can disagree with itself
 # (confirmed real case: Bondada Engineering showed P/B 5.31 on one page,
@@ -480,7 +491,7 @@ async def _quality_scan(row: dict) -> dict:
     stretch. P/E ceiling aligned to the framework's own 45 (not a loosened
     60) per the v2 gap fix - flag zone moved down to 35-45 accordingly."""
     roce, roce_flag = _bounded(row, "roce", ("roce",))
-    roe = _find(row, ("roe",), ("return", "equity"))
+    roe = _find_current(row, ("roe",), ("return", "equity"))
     de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
     pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
     sales5 = _find(row, ("sales", "growth", "5"))
@@ -558,7 +569,7 @@ async def _legacy_scan(row: dict) -> dict:
     existing Layer 2/2B machinery like every other lens's non-numeric
     checks (Q1/Q2/Q3/Q6/Q8) - no bespoke code needed here."""
     roce, roce_flag = _bounded(row, "roce", ("roce",))
-    roe = _find(row, ("roe",), ("return", "equity"))
+    roe = _find_current(row, ("roe",), ("return", "equity"))
     de, de_flag = _bounded(row, "debt_to_equity", ("debt", "equity"))
     promoter, promoter_flag = _bounded(row, "promoter_pct", ("promoter", "hold"))
     pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
@@ -596,7 +607,7 @@ async def _penny_scan(row: dict) -> dict:
     price = _find(row, ("current", "price"))
     mcap = _find(row, ("market", "cap"))
     volume = _find(row, ("volume",))
-    roe = _find(row, ("roe",), ("return", "equity"))
+    roe = _find_current(row, ("roe",), ("return", "equity"))
     pledge, pledge_flag = _bounded(row, "pledge_pct", ("pledg",))
 
     checks = [
@@ -616,23 +627,32 @@ async def _punts(row: dict) -> dict:
     architecture, always capped at Amber at best."""
     pledge = _find(row, ("pledg",))
     pe = _find(row, ("price", "earning"), ("p/e",))
-    sales_growth = _find(row, ("sales", "growth"))
-    profit_growth = _find(row, ("profit", "growth"))
+    # The inflection thresholds (>40 / >50) are on Screener's current
+    # "Sales growth" / "Profit growth" - NOT the 5yr compounded figures the
+    # company-page scrape adds ("Sales growth 5Years"), which a loose
+    # keyword match used to pick up and fail nearly every punt on. No
+    # screen column carries the current figure, so the query itself is the
+    # confirmation; the latest-quarter YoY columns only prove the company
+    # has real reported numbers at all (the "pure story" kill-switch).
+    sales_growth = _find_current(row, ("sales", "growth"))
+    profit_growth = _find_current(row, ("profit", "growth"))
+    qtr_sales = _find(row, ("qtr", "sales"), ("sales", "qtr"))
+    qtr_profit = _find(row, ("qtr", "profit"), ("np", "qtr"))
 
     disqualifiers = []
     if pledge is not None and pledge > 25:
         disqualifiers.append("Pledging > 25% - MB PUNT kill-switch red flag")
     if pe is not None and pe > 100:
         disqualifiers.append("P/E > 100 - MB PUNT kill-switch red flag")
-    if sales_growth is None and profit_growth is None:
+    if all(v is None for v in (sales_growth, profit_growth, qtr_sales, qtr_profit)):
         disqualifiers.append(
             "No sales/profit data available at all - cannot verify a genuine earnings "
             "inflection, high risk of a pure-narrative/no-revenue stock"
         )
 
     checks = [
-        _hard_gt(sales_growth, 40, "Quarterly sales growth"),
-        _hard_gt(profit_growth, 50, "Quarterly profit growth"),
+        _hard_gt(sales_growth, 40, "Sales growth", query_confirmed=_query_confirms("punts", "sales growth", ">", 40)),
+        _hard_gt(profit_growth, 50, "Profit growth", query_confirmed=_query_confirms("punts", "profit growth", ">", 50)),
     ]
 
     return _finalize_kill_switch(checks, disqualifiers, cap_green_at_amber=True)

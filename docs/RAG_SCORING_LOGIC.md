@@ -264,8 +264,11 @@ Kill-switches only, outside the Layer 1-3 architecture:
 - **(Gap 5 fix)** Both quarterly sales growth AND quarterly profit growth columns missing
   entirely -> Red ("no sales/profit data available at all... high risk of a
   pure-narrative/no-revenue stock")
-- Otherwise checks quarterly sales growth (`sales`+`growth`) > 40 and profit growth
-  (`profit`+`growth`) > 50 (unknown -> Amber, never Red)
+- Otherwise checks Screener's current "Sales growth" > 40 and "Profit growth" > 50. No screen
+  column carries those, so they're confirmed by the query itself. (Bug fixed Nov 2026: the loose
+  `sales`+`growth` match used to pick up the scraped **5yr compounded** growth and fail nearly
+  every punt on it. Period-qualified columns are now skipped via `_find_current`; the same fix
+  stops `ROE 3Yr %` being judged against current-ROE thresholds in Quality/Legacy/Penny Scan.)
 - **Always capped at Amber even on a clean pass** — MB Punt is inherently speculative by
   the framework's own definition, this is deliberate, not a bug.
 

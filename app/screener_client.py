@@ -141,9 +141,11 @@ async def get_warehouse_and_company_id(symbol: str) -> tuple[str, str, str]:
     search box - to (warehouse_id, company_id, resolved_symbol). Callers
     must use the resolved symbol for any further page fetch, not the raw
     input: Screener's URLs are keyed by its canonical code, not by name."""
-    api = f"{SCREENER_API_BASE}/api/company/search/?q={symbol}"
+    api = f"{SCREENER_API_BASE}/api/company/search/"
     async with httpx.AsyncClient() as client:
-        search = await client.get(api)
+        # params= so names containing "&" or spaces (e.g. "M&M") are encoded
+        # rather than splitting the query string.
+        search = await client.get(api, params={"q": symbol})
         results = json.loads(search.content)
         if not results:
             raise ValueError(f"No company found for: {symbol}")
